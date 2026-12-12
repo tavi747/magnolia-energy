@@ -442,3 +442,60 @@ test("entity IDs have a copy button that says Copied", async () => {
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test("rooms and devices fold in the sidebar without opening anything, and stay folded", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    for (const name of ["Today", "This month"]) {
+      await $(page, '.dact [data-act="add-meter"]').click();
+      await $(page, "#f-name").fill(name);
+      if (name === "Today") await $(page, '[data-act="period"][data-period="daily"]').click();
+      await $(page, '[data-act="save-meter"]').click();
+      await page.waitForTimeout(150);
+      await $(page, '#railList [data-act="source"]').filter({ hasText:"Fridge" }).click();
+    }
+    await addDevice(page, "Washer", "sensor.washer_energy");
+    await $(page, '#railList [data-act="source"]').filter({ hasText:"Fridge" }).click();
+    await shot(page, "sidebar-tree");
+    const names = () => $(page, "#railList .dname").allInnerTexts();
+    assert.deepEqual((await names()).sort(), ["Fridge", "This month", "Today", "Washer"]);
+    const title = () => $(page, ".dtitle h2").innerText();
+
+    // Folding a device hides its meters and stays on the same page.
+    const devFold = $(page, '#railList .drow [data-act="fold"]');
+    assert.equal(await devFold.getAttribute("aria-expanded"), "true");
+    await devFold.click();
+    assert.deepEqual(await names(), ["Fridge", "Washer"]);
+    assert.equal(await title(), "Fridge");
+    assert.equal(await $(page, '#railList .drow [data-act="fold"]').getAttribute("aria-expanded"), "false");
+    // Washer has no meters: nothing to fold.
+    assert.equal(await $(page, '#railList .drow').filter({ hasText:"Washer" }).locator('[data-act="fold"]').count(), 0);
+
+    // Folding a room hides its devices.
+    await $(page, '#railList .sect').filter({ hasText:"Laundry" }).click();
+    assert.deepEqual(await names(), ["Fridge"]);
+    assert.equal(await title(), "Fridge");
+    await shot(page, "sidebar-folded");
+
+    // A search shows every match, folded or not.
+    await $(page, "#q").fill("o");
+    assert.deepEqual((await names()).sort(), ["Fridge", "This month", "Today"]);
+    await $(page, "#q").fill("");
+
+    // Opened again, the panel keeps what was folded.
+    await page.evaluate(() => {
+      document.querySelector("magnolia-energy-panel").remove();
+      const el = document.createElement("magnolia-energy-panel");
+      el.style.display = "block"; el.style.height = "900px";
+      document.body.appendChild(el);
+      el.hass = window.__hass;
+    });
+    await page.waitForTimeout(150);
+    assert.deepEqual(await names(), ["Fridge"]);
+    await $(page, '#railList .sect').filter({ hasText:"Laundry" }).click();
+    await $(page, '#railList .drow [data-act="fold"]').first().click();
+    assert.deepEqual((await names()).sort(), ["Fridge", "This month", "Today", "Washer"]);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
