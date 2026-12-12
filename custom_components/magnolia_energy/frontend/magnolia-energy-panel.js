@@ -38,6 +38,8 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .rail{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
 #wrap[data-narrow] .rail{border-right:0}
 .detail{display:flex;flex-direction:column;min-height:0;min-width:0}
+/* Headers, the search box and the bottom bars never scroll; only .scroll does. */
+.rail > *:not(.scroll),.detail > *:not(.scroll){flex:none}
 .scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 /* buttons and fields */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-weight:600;font-size:15px;white-space:nowrap}
@@ -132,6 +134,9 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .dsub{font-size:13px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .rfoot{padding:10px calc(16px + var(--sr)) calc(12px + var(--sb)) calc(16px + var(--sl));border-top:1px solid var(--line)}
 .rfoot .btn{width:100%;min-height:48px}
+.dfoot{padding:10px calc(14px + var(--sr)) calc(12px + var(--sb)) calc(14px + var(--sl));border-top:1px solid var(--line);background:var(--surface)}
+.dfoot .actions{max-width:752px;margin:0 auto}
+.dfoot .btn{min-height:48px}
 .none{margin:24px 20px;text-align:center;color:var(--text2);font-size:14px;list-style:none}
 /* detail */
 .dhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px calc(14px + var(--sr)) 10px calc(10px + var(--sl));border-bottom:1px solid var(--line);background:var(--surface)}
@@ -357,6 +362,74 @@ class MagnoliaEnergyPanel extends HTMLElement {
     this._started = false;
     this._liveQueued = false;
     this._prevStates = null;
+  }
+
+  connectedCallback() {
+    this._fit = () => this._fitHeight();
+    this._onPageScroll = () => {
+      this._fitHeight();
+      // Once the panel fits, the page has nothing left to scroll: put back any offset it already took.
+      if (scrollY > 0 && document.documentElement.scrollHeight <= innerHeight + 1) scrollTo(0, 0);
+    };
+    // Focus moves before the keyboard finishes opening or closing: refit now and once it settles.
+    this._onFocus = () => { requestAnimationFrame(this._fit); setTimeout(this._fit, 350); };
+    addEventListener("resize", this._fit); addEventListener("orientationchange", this._fit);
+    addEventListener("scroll", this._onPageScroll, { passive:true });
+    if (window.visualViewport) { visualViewport.addEventListener("resize", this._fit); visualViewport.addEventListener("scroll", this._fit); }
+    this.shadowRoot.addEventListener("focusin", this._onFocus); this.shadowRoot.addEventListener("focusout", this._onFocus);
+    this._fitHeight(); requestAnimationFrame(this._fit);
+  }
+
+  disconnectedCallback() {
+    removeEventListener("resize", this._fit); removeEventListener("orientationchange", this._fit);
+    removeEventListener("scroll", this._onPageScroll);
+    if (window.visualViewport) { visualViewport.removeEventListener("resize", this._fit); visualViewport.removeEventListener("scroll", this._fit); }
+    this.shadowRoot.removeEventListener("focusin", this._onFocus); this.shadowRoot.removeEventListener("focusout", this._onFocus);
+  }
+
+  // The header with the search box stays at the top and the Add device button (and a page's
+  // Save bar) at the bottom; only the list or the page between them scrolls. For that the panel
+  // must be exactly as tall as the space it is given. 100dvh is too tall when Home Assistant
+  // puts the panel below a top inset (its phone apps): the bottom bar then ends below the
+  // screen and the whole panel scrolls. Fill only the space from the panel's top to the bottom
+  // of the visible viewport. (Same approach as the Magnolia Proxy panel.)
+  // Measure the top as laid out, not as scrolled: when a list hits its end, iOS hands the swipe
+  // on to the page, which scrolls the whole panel up; measuring the scrolled top would grow the
+  // panel by that much and keep the page scrollable.
+  _layoutTop() {
+    let top = this.getBoundingClientRect().top + (scrollY || 0);
+    for (let n = this.parentNode || this.host; n && n !== document; n = n.parentNode || n.host) {
+      if (n.nodeType === 1 && n !== document.documentElement && n !== document.body) top += n.scrollTop || 0;
+    }
+    return Math.max(0, top);
+  }
+
+  // A text field is focused, so the on-screen keyboard is likely up.
+  _editing() {
+    const a = this.shadowRoot.activeElement;
+    return !!a && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" ||
+      (a.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color|file)$/.test(a.type)));
+  }
+
+  _fitHeight() {
+    const vv = window.visualViewport, editing = this._editing();
+    // While typing, iOS shrinks the visible area and scrolls the page to keep the field in view:
+    // reach from where the panel is now to the top of the keyboard, so the bottom bar sits on it.
+    const h = editing && vv
+      ? Math.round(vv.offsetTop + vv.height - this.getBoundingClientRect().top)
+      : Math.round(innerHeight - this._layoutTop());
+    if (h > 200) { const v = `${h}px`; if (this.style.height !== v) this.style.height = v; }
+    if (editing) this._reveal(this.shadowRoot.activeElement);
+  }
+
+  // Scroll the field being typed in into view within its own list, never the page.
+  _reveal(el) {
+    const sc = el?.closest(".scroll"); if (!sc) return;
+    const r = el.getBoundingClientRect(), c = sc.getBoundingClientRect(), m = 12;
+    let d = 0;
+    if (r.bottom > c.bottom - m) d = Math.min(r.bottom - c.bottom + m, r.top - c.top - m);
+    else if (r.top < c.top + m) d = r.top - c.top - m;
+    if (d) sc.scrollTop += d;
   }
 
   set hass(hass) {
@@ -653,7 +726,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (!live) el.querySelector("[autofocus]")?.focus();
   }
 
-  _page(title, sub, actions, body, back = true) {
+  // foot: buttons in a bar pinned under the page, which stays put while the page scrolls.
+  _page(title, sub, actions, body, back = true, foot = "") {
     const showBack = back && this._wrap.hasAttribute("data-narrow");
     return `
       <div class="dhead">
@@ -664,7 +738,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
       <div class="scroll"><div class="dwrap">
         ${this.S.error ? `<div class="banner" role="alert"><div>${esc(this.S.error)}</div><button class="iconbtn" data-act="dismiss" aria-label="Dismiss">${icon("close")}</button></div>` : ""}
         ${body}
-      </div></div>`;
+      </div></div>
+      ${foot ? `<div class="dfoot"><div class="actions">${foot}</div></div>` : ""}`;
   }
 
   _homePage() {
@@ -773,10 +848,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
       body = this._devicePicked(a);
     }
     const can = !!a.entityId && (a.mode === "entity" || !!a.deviceId);
-    return this._page("Add device", "", "", `${tabs}${body}
-      <div class="actions" style="margin-top:16px"><span class="spacer"></span>
+    return this._page("Add device", "", "", `${tabs}${body}`, true, `<span class="spacer"></span>
         <button class="btn" data-act="cancel-add">Cancel</button>
-        <button class="btn primary" data-act="save-source" ${can ? "" : "disabled"}>Add device</button></div>`);
+        <button class="btn primary" data-act="save-source" ${can ? "" : "disabled"}>Add device</button>`);
   }
 
   _addEntityList() {
@@ -932,14 +1006,12 @@ class MagnoliaEnergyPanel extends HTMLElement {
         <div id="preview" class="info" aria-live="polite" style="margin-bottom:${f.meterId ? 0 : 18}px">${this._previewText()}</div>
         ${f.meterId ? "" : `<label class="cb"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
           <span><b>Count from the start of the current cycle</b><span class="hint" style="display:block;margin:2px 0 0">Adds what the energy sensor recorded since then. Off: the meter starts at 0 now.</span></span></label>`}
-      </div>
-      <div class="actions">
-        ${f.meterId ? `<button class="btn danger" data-act="ask-delete-meter">Delete meter</button>` : ""}
+      </div>`;
+    const foot = `${f.meterId ? `<button class="btn danger" data-act="ask-delete-meter">Delete meter</button>` : ""}
         <span class="spacer"></span>
         <button class="btn" data-act="cancel-form">Cancel</button>
-        <button class="btn primary" data-act="save-meter" ${f.saving ? "disabled" : ""}>${f.meterId ? "Save" : "Add meter"}</button>
-      </div>`;
-    return this._page(f.meterId ? "Edit meter" : "Add meter", esc(s.name), "", body);
+        <button class="btn primary" data-act="save-meter" ${f.saving ? "disabled" : ""}>${f.meterId ? "Save" : "Add meter"}</button>`;
+    return this._page(f.meterId ? "Edit meter" : "Add meter", esc(s.name), "", body, true, foot);
   }
 
   _oidErr() {
@@ -1076,9 +1148,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
         </div>
       </div>
       <div class="sechead"><h3>Entity IDs</h3></div>
-      <div class="card">${this._resetIdsCard()}</div>
-      ${from ? `<div class="actions"><span class="spacer"></span><button class="btn primary" data-act="settings-back">${icon("back")}Back to the meter</button></div>` : ""}`;
-    return this._page("Settings", "", "", body);
+      <div class="card">${this._resetIdsCard()}</div>`;
+    const foot = from ? `<span class="spacer"></span><button class="btn primary" data-act="settings-back">${icon("back")}Back to the meter</button>` : "";
+    return this._page("Settings", "", "", body, true, foot);
   }
 
   // Reset all entity IDs: the renames are listed and confirmed before anything changes.
