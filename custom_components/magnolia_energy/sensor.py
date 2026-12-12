@@ -1,0 +1,262 @@
+"""The meters: one sensor each, counting a source's energy in the current cycle."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+import logging
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfEnergy
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN, PERIOD_CUSTOM, PERIOD_MONTHLY, SIGNAL_SYNC
+from .cycle import meter_bounds
+from .meter import Accumulator, convert
+from .registry import meter_unique_id, meters, sources
+from .stats import async_energy_since
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def pending_backfills(hass: HomeAssistant) -> set[str]:
+    """Ids of new meters that count from the start of their cycle (set by the API)."""
+    return hass.data.setdefault(DOMAIN, {}).setdefault("backfill", set())
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Add a sensor for each meter, and follow the meters as they change."""
+    entities: dict[str, MeterSensor] = {}
+
+    @callback
+    def _sync() -> None:
+        by_id = {source["id"]: source for source in sources(entry)}
+        new: list[MeterSensor] = []
+        seen: set[str] = set()
+        for meter in meters(entry):
+            source = by_id.get(meter["source_id"])
+            if source is None:
+                continue
+            seen.add(meter["id"])
+            if (entity := entities.get(meter["id"])) is not None:
+                entity.apply(meter, source["entity_id"])
+            else:
+                entities[meter["id"]] = entity = MeterSensor(meter, source)
+                new.append(entity)
+        # Removed meters: their registry entries are removed, which removes the entities.
+        for meter_id in set(entities) - seen:
+            entities.pop(meter_id)
+        if new:
+            async_add_entities(new)
+
+    _sync()
+    entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_SYNC, _sync))
+
+
+@dataclass
+class MeterData(ExtraStoredData):
+    """What a meter keeps across restarts."""
+
+    data: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.data
+
+
+def _parse(value: Any) -> datetime | None:
+    return dt_util.parse_datetime(value) if isinstance(value, str) else None
+
+
+class MeterSensor(RestoreEntity, SensorEntity):
+    """The energy a source used in the meter's current cycle."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 2
+    _attr_icon = "mdi:meter-electric-outline"
+
+    def __init__(self, meter: dict[str, Any], source: dict[str, Any]) -> None:
+        self._meter = meter
+        self._source_entity: str = source["entity_id"]
+        self._attr_unique_id = meter_unique_id(meter["id"])
+        self._attr_name = meter["name"]
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, source["id"])})
+        self._acc = Accumulator(None)
+        self._cycle_start: datetime | None = None
+        self._cycle_end: datetime | None = None
+        self._last_cycle: float | None = None
+        self._ready = False
+        self._unsub_source: Any = None
+        self._unsub_reset: Any = None
+
+    # ----- state -----
+
+    @property
+    def native_value(self) -> float:
+        return round(self._acc.value, 6)
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._acc.unit or UnitOfEnergy.KILO_WATT_HOUR
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        meter = self._meter
+        attrs: dict[str, Any] = {
+            "source_entity": self._source_entity,
+            "period": meter["period"],
+            "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
+            "next_reset": self._cycle_end.isoformat() if self._cycle_end else None,
+            "last_cycle": None if self._last_cycle is None else round(self._last_cycle, 6),
+        }
+        if meter["period"] == PERIOD_MONTHLY:
+            attrs["reset_day"] = meter["reset_day"]
+        elif meter["period"] == PERIOD_CUSTOM:
+            attrs["every_days"] = meter["every_days"]
+            attrs["start_date"] = meter["start_date"]
+        return attrs
+
+    @property
+    def extra_restore_state_data(self) -> MeterData:
+        return MeterData(
+            {
+                "value": self._acc.value,
+                "unit": self._acc.unit,
+                "last": self._acc.last,
+                "last_unit": self._acc.last_unit,
+                "source_entity": self._source_entity,
+                "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
+                "last_cycle": self._last_cycle,
+            }
+        )
+
+    # ----- lifecycle -----
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # Also called again when the entity ID changes: the running total is kept.
+        if not self._ready:
+            self._ready = True
+            await self._async_restore()
+        self._follow_source()
+        self._schedule_reset()
+
+    async def async_will_remove_from_hass(self) -> None:
+        for unsub in (self._unsub_source, self._unsub_reset):
+            if unsub:
+                unsub()
+        self._unsub_source = self._unsub_reset = None
+
+    async def _async_restore(self) -> None:
+        start, end = meter_bounds(dt_util.now(), self._meter)
+        stored = await self.async_get_last_extra_data()
+        data = stored.as_dict() if stored else None
+        if data:
+            self._acc = Accumulator(
+                data.get("unit"),
+                float(data.get("value") or 0.0),
+                data.get("last"),
+                data.get("last_unit"),
+            )
+            if data.get("source_entity") != self._source_entity:
+                self._acc.last = None
+            self._last_cycle = data.get("last_cycle")
+            saved_start = _parse(data.get("cycle_start"))
+            # A reset was due while Home Assistant was stopped.
+            if saved_start is not None and saved_start < start:
+                self._last_cycle = self._acc.reset()
+        self._cycle_start, self._cycle_end = start, end
+        self._baseline()
+        if not data and self._meter["id"] in pending_backfills(self.hass):
+            pending_backfills(self.hass).discard(self._meter["id"])
+            await self._async_backfill(start)
+
+    def _source_unit(self) -> str | None:
+        state = self.hass.states.get(self._source_entity)
+        return state.attributes.get("unit_of_measurement") if state else None
+
+    def _baseline(self) -> None:
+        """Take the source's reading now as the starting point, when there is none yet."""
+        if self._acc.last is None and (state := self.hass.states.get(self._source_entity)):
+            self._acc.feed(state.state, state.attributes.get("unit_of_measurement"))
+
+    async def _async_backfill(self, start: datetime) -> None:
+        """Count the energy used since the cycle started, from the recorder."""
+        used = await async_energy_since(self.hass, self._source_entity, start)
+        if used is None:
+            return
+        unit = self._source_unit()
+        if self._acc.unit is None:
+            self._acc.unit = unit
+        self._acc.value += convert(used, unit, self._acc.unit)
+        _LOGGER.debug("%s starts at %s %s", self.entity_id, self._acc.value, self._acc.unit)
+
+    @callback
+    def _follow_source(self) -> None:
+        if self._unsub_source:
+            self._unsub_source()
+        self._unsub_source = async_track_state_change_event(
+            self.hass, [self._source_entity], self._source_changed
+        )
+
+    @callback
+    def _source_changed(self, event: Event[EventStateChangedData]) -> None:
+        state = event.data["new_state"]
+        if state is None:
+            return
+        if self._acc.feed(state.state, state.attributes.get("unit_of_measurement")):
+            self.async_write_ha_state()
+
+    @callback
+    def _schedule_reset(self) -> None:
+        if self._unsub_reset:
+            self._unsub_reset()
+        self._unsub_reset = None
+        if self._cycle_end is not None:
+            self._unsub_reset = async_track_point_in_time(self.hass, self._reset, self._cycle_end)
+
+    @callback
+    def _reset(self, _now: datetime) -> None:
+        """The cycle ended: start the next one at zero."""
+        self._unsub_reset = None
+        self._last_cycle = self._acc.reset()
+        self._cycle_start, self._cycle_end = meter_bounds(dt_util.now(), self._meter)
+        self._schedule_reset()
+        self.async_write_ha_state()
+
+    # ----- settings changed in the panel -----
+
+    @callback
+    def apply(self, meter: dict[str, Any], source_entity: str) -> None:
+        """New settings: the total so far is kept, the reset follows the new period."""
+        if meter == self._meter and source_entity == self._source_entity:
+            return
+        self._meter = meter
+        self._attr_name = meter["name"]
+        if not self._ready or self.hass is None:
+            self._source_entity = source_entity
+            return
+        if source_entity != self._source_entity:
+            self._source_entity = source_entity
+            self._acc.last = None
+            self._baseline()
+            self._follow_source()
+        self._cycle_start, self._cycle_end = meter_bounds(dt_util.now(), meter)
+        self._schedule_reset()
+        self.async_write_ha_state()

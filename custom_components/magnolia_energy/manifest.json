@@ -1,11 +1,23 @@
 {
   "domain": "magnolia_energy",
   "name": "Magnolia Energy",
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@tavi747"
   ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
   "documentation": "https://github.com/tavi747/magnolia-energy",
+  "integration_type": "hub",
+  "iot_class": "calculated",
   "issue_tracker": "https://github.com/tavi747/magnolia-energy/issues",
   "requirements": [],
+  "single_config_entry": true,
   "version": "0.1.1"
 }
