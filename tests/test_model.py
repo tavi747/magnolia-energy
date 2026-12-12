@@ -10,6 +10,8 @@ from custom_components.magnolia_energy.model import (
     clean_object_id,
     clean_period,
     clean_settings,
+    default_object_id,
+    slugify,
 )
 
 TODAY = date(2026, 12, 12)
@@ -100,3 +102,34 @@ def test_invalid_settings(data, field):
     with pytest.raises(FieldError) as err:
         clean_settings(data, {})
     assert err.value.field == field
+
+
+@pytest.mark.parametrize(
+    ("period", "room", "device", "expected"),
+    [
+        ("daily", "Bedroom North", "AC", "me_energy_daily_bedroom_north_ac"),
+        ("monthly", "Kitchen", "Fridge", "me_energy_monthly_kitchen_fridge"),
+        ("custom", "Garage", "EV charger", "me_energy_custom_garage_ev_charger"),
+        # The device's name repeats the room: the room is given once.
+        ("daily", "Bedroom North", "Bedroom North AC", "me_energy_daily_bedroom_north_ac"),
+        ("daily", "Bedroom North", "AC Bedroom North", "me_energy_daily_bedroom_north_ac"),
+        ("daily", "Kitchen", "Kitchen", "me_energy_daily_kitchen"),
+        # No room: that part is left out.
+        ("monthly", None, "Heat pump", "me_energy_monthly_heat_pump"),
+        ("monthly", "", "", "me_energy_monthly"),
+        # Accents and symbols.
+        ("daily", "Salle à manger", "Lampe (été)", "me_energy_daily_salle_a_manger_lampe_ete"),
+    ],
+)
+def test_default_object_id(period, room, device, expected):
+    assert default_object_id(period, room, device) == expected
+
+
+def test_default_object_id_taken_gets_a_number():
+    taken = {"me_energy_daily_bedroom_ac", "me_energy_daily_bedroom_ac_2"}
+    assert default_object_id("daily", "Bedroom", "AC", taken.__contains__) == "me_energy_daily_bedroom_ac_3"
+
+
+def test_slugify():
+    assert slugify("  Bedroom -- North!! ") == "bedroom_north"
+    assert slugify(None) == ""

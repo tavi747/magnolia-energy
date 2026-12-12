@@ -86,6 +86,19 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
       window.__hass = { ...window.__hass, states };
       document.querySelector("magnolia-energy-panel").hass = window.__hass;
     };
+    // Like the integration's default_meter_object_id: me_{type}_{room}_{device}, numbered when taken.
+    const slug = v => String(v || "").normalize("NFKD").replace(/[^\x00-\x7f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const defaultOid = (src, period, own) => {
+      const room = slug(db.areas.find(a => a.area_id === src.area_id)?.name);
+      let dev = slug(src.name);
+      if (room && dev.startsWith(room + "_")) dev = dev.slice(room.length + 1);
+      if (room && dev === room) dev = "";
+      const base = ["me", `energy_${period}`, room, dev].filter(Boolean).join("_");
+      const taken = id => `sensor.${id}` !== own && !!window.__hass.states[`sensor.${id}`];
+      let id = base, k = 2;
+      while (taken(id)) id = `${base}_${k++}`;
+      return id;
+    };
     const api = async (method, path, body) => {
       window.__calls.push({ method, path, body });
       const [route, query] = path.replace(/^magnolia_energy\//, "").split("?");
@@ -103,6 +116,11 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         }
         return { start:"2026-12-01T00:00:00-05:00", end:"2027-01-01T00:00:00-05:00" };
       }
+      if (method === "GET" && route === "default_object_id") {
+        const q = new URLSearchParams(query), src = db.sources.find(s => s.id === q.get("source_id"));
+        const own = q.get("meter_id") && src.meters.find(m => m.id === q.get("meter_id"))?.entity_id;
+        return { object_id:defaultOid(src, q.get("period"), own) };
+      }
       if (method === "PATCH" && route === "settings") {
         if ("reading_day" in body && body.reading_day != null && !(body.reading_day >= 1 && body.reading_day <= 28)) return fail(400, "bad", "reading_day");
         Object.assign(db.settings, body);
@@ -117,8 +135,9 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         return { source:src };
       }
       if (method === "POST" && route === "meters") {
-        if (window.__hass.states[`sensor.${body.object_id}`]) return fail(400, "taken", "object_id");
+        if (body.object_id && window.__hass.states[`sensor.${body.object_id}`]) return fail(400, "taken", "object_id");
         const src = db.sources.find(s => s.id === body.source_id);
+        body = { ...body, object_id:body.object_id || defaultOid(src, body.period) };
         const m = { id:`m${++n}`, source_id:src.id, name:body.name, period:body.period, reset_day:body.reset_day,
           every_days:body.every_days, start_date:body.start_date, entity_id:`sensor.${body.object_id}` };
         src.meters.push(m); publish();

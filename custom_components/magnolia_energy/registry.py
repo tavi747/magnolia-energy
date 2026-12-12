@@ -11,11 +11,11 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
-from .model import clean_settings
+from .model import clean_settings, default_object_id
 
 
 def sources(entry: ConfigEntry) -> list[dict[str, Any]]:
@@ -68,6 +68,36 @@ def source_info(hass: HomeAssistant, source: dict[str, Any]) -> dict[str, Any]:
         "area_id": area_id,
         "device_missing": bool(source.get("device_id")) and device is None,
     }
+
+
+def entity_id_taken(hass: HomeAssistant, entity_id: str, own: str | None = None) -> bool:
+    """Whether another entity has this ID, in the registry or as a state."""
+    return entity_id != own and bool(er.async_get(hass).async_get(entity_id) or hass.states.get(entity_id))
+
+
+@callback
+def source_room(hass: HomeAssistant, source: dict[str, Any]) -> str | None:
+    """The name of the source's area: its meters' device's area once it has one."""
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])})
+    area_id = (device and device.area_id) or source_info(hass, source)["area_id"]
+    area = ar.async_get(hass).async_get_area(area_id) if area_id else None
+    return area.name if area else None
+
+
+@callback
+def default_meter_object_id(
+    hass: HomeAssistant, source: dict[str, Any], period: str, own: str | None = None
+) -> str:
+    """The default object ID of a meter of this source: me_{type}_{room}_{device}.
+
+    `own` is the meter's current entity ID, which does not count as taken.
+    """
+    return default_object_id(
+        period,
+        source_room(hass, source),
+        source_info(hass, source)["name"],
+        lambda object_id: entity_id_taken(hass, f"sensor.{object_id}", own),
+    )
 
 
 @callback

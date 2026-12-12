@@ -32,7 +32,14 @@ The list in the panel groups the devices by area, with each device's meters unde
 On a device's page, select **Add meter**:
 
 - **Name**, shown as "*device* *name*" in Home Assistant.
-- **Entity ID**: `sensor.` and the ID you choose. It follows the name until you type your own. An ID that another entity uses is refused.
+- **Entity ID**: `sensor.` and the ID you choose. A new meter gets the default `sensor.me_{type}_{room}_{device}`, for example `sensor.me_energy_daily_bedroom_north_ac`:
+  - `me` for Magnolia Energy;
+  - the type, from how it resets: `energy_daily`, `energy_monthly` or `energy_custom`;
+  - the room (the device's area), left out when it has none;
+  - the device's name, without the room when the name already has it ("Bedroom North AC" in Bedroom North gives `ac`).
+
+  When another entity has that ID, `_2`, `_3`, … is added. The two buttons on the right of the field reset it to the default and copy it. An ID that another entity uses is refused.
+  Meters you already have keep their entity IDs: changing the period or name never renames them. Reset to default fills in the default ID, and Save renames the entity (Home Assistant moves its history to the new ID; dashboards and automations that use the old one need updating).
 - **Resets**:
   - **Daily**: at midnight.
   - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too). A new meter starts on your provider's meter reading day (see [Settings](#settings)); until you set it, the list's first choice, **Set provider meter reading day…**, takes you there and back.

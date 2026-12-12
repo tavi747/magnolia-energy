@@ -70,9 +70,17 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
   try {
     await addDevice(page, "Fridge");
     await $(page, '.dact [data-act="add-meter"]').click();
-    // The entity ID follows the name until it is typed.
+    // The default entity ID: me_{type}_{room}_{device}; the name does not change it, the type does.
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_monthly_kitchen_fridge");
     await $(page, "#f-name").fill("This month");
-    assert.equal(await $(page, "#f-oid").inputValue(), "fridge_this_month");
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_monthly_kitchen_fridge");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_daily_kitchen_fridge");
+    await $(page, '[data-act="period"][data-period="monthly"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_monthly_kitchen_fridge");
     assert.equal(await $(page, '[data-act="period"][data-period="monthly"]').getAttribute("aria-pressed"), "true");
     // No provider meter reading day yet: no day is picked for the user (it used to be the 1st).
     assert.equal(await $(page, "#f-day").inputValue(), "");
@@ -88,9 +96,19 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     // A taken entity ID is refused before saving.
     await $(page, "#f-oid").fill("taken");
     assert.match(await $(page, "#oidErr").innerText(), /sensor\.taken is already used/);
+    // Reset to default puts the default ID back; copy copies the whole entity ID.
+    await $(page, '[data-act="oid-default"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_monthly_kitchen_fridge");
+    // Not a secure context: the fallback path. Catch what it copies.
+    await page.evaluate(() => document.addEventListener("copy", () => { window.__copied = document.activeElement?.value; }));
+    await $(page, '[data-act="oid-copy"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await page.evaluate(() => window.__copied), "sensor.me_energy_monthly_kitchen_fridge");
+    assert.equal(await $(page, ".eid.copied").count(), 1);
+    await shot(page, "meter-form");
     await $(page, "#f-oid").fill("Fridge Bill");
     assert.equal(await $(page, "#f-oid").inputValue(), "fridge_bill");
-    await shot(page, "meter-form");
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     const call = (await page.evaluate(() => window.__calls)).find(c => c.path === "magnolia_energy/meters");
@@ -138,12 +156,18 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     assert.match(await $(page, ".pline").innerText(), /Day 3 of 14/);
 
     await $(page, '[data-act="edit-meter"]').click();
-    assert.equal(await $(page, "#f-oid").inputValue(), "washer_fortnight");
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_custom_laundry_washer");
     await $(page, "#f-name").fill("Two weeks");
-    // An entity ID that was set is not changed by the name.
-    assert.equal(await $(page, "#f-oid").inputValue(), "washer_fortnight");
-    await $(page, "#f-oid").fill("washer_two_weeks");
+    // A meter that exists keeps its entity ID, also when its type changes.
     await $(page, '[data-act="period"][data-period="daily"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_custom_laundry_washer");
+    // Reset to default gives the ID of its new type, and says that saving renames it.
+    await $(page, '[data-act="oid-default"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_daily_laundry_washer");
+    assert.match(await $(page, "#oidErr").innerText(), /Saving renames sensor\.me_energy_custom_laundry_washer/);
+    await $(page, "#f-oid").fill("washer_two_weeks");
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     call = (await page.evaluate(() => window.__calls)).filter(c => c.method === "PATCH").at(-1);
