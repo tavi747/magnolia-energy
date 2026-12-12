@@ -1,5 +1,5 @@
 // Magnolia Energy sidebar panel: devices grouped by area, their energy meters,
-// and a page per meter with its total, cycle progress and graph.
+// a page per meter with its total, cycle progress and graph, and a settings page.
 // Layout and styling follow the Magnolia Thermostat panel.
 
 const PANEL_CSS = `
@@ -209,6 +209,21 @@ button.row[disabled]{opacity:.5;cursor:not-allowed;background:none}
 .ctable td+td,.ctable th+th{text-align:right}
 .cnote{font-size:12.5px;color:var(--text2);margin:10px 0 0;overflow-wrap:anywhere}
 .loading{padding:60px 20px;text-align:center;color:var(--text2)}
+/* settings */
+.brand .grow{flex:1;min-width:0}
+.brand .iconbtn.cog{margin:0 -8px 0 0;color:var(--text2)}
+.brand .iconbtn.cog[aria-current="true"]{background:var(--me-soft2);color:var(--accent)}
+.swatches{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 4px}
+.sw{position:relative;display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 18%,transparent);background:var(--c);color:var(--on)}
+.sw .i{width:20px;height:20px;visibility:hidden}
+.sw[aria-pressed="true"]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--c)}
+.sw[aria-pressed="true"] .i{visibility:visible}
+.sw.theme{background:conic-gradient(from 45deg,var(--theme-accent) 0 50%,var(--surface) 0)}
+.sw.custom{background:conic-gradient(#f44336,#ffeb3b,#4caf50,#03a9f4,#9c27b0,#f44336)}
+.sw.custom input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
+.sw.custom[data-on]{background:var(--c);box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--c)}
+.sw.custom[data-on] .i{visibility:visible}
+.setrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 `;
 
 const ICON = {
@@ -224,6 +239,7 @@ const ICON = {
   info: "M11 9h2V7h-2m1 13c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8m0-18A10 10 0 002 12a10 10 0 0010 10 10 10 0 0010-10A10 10 0 0012 2m-1 15h2v-6h-2v6z",
   copy: "M19 21H8V7h11m0-2H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2m-3-4H4a2 2 0 00-2 2v14h2V3h12V1z",
   check: "M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z",
+  cog: "M12 15.5A3.5 3.5 0 018.5 12 3.5 3.5 0 0112 8.5a3.5 3.5 0 013.5 3.5 3.5 3.5 0 01-3.5 3.5m7.43-2.53c.04-.32.07-.64.07-.97 0-.33-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1c-.52-.39-1.06-.73-1.69-.98l-.37-2.65A.506.506 0 0014 2h-4c-.25 0-.46.18-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64L4.57 11c-.04.34-.07.67-.07 1 0 .33.03.65.07.97l-2.11 1.66c-.19.15-.25.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.66z",
   close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 };
 const icon = (name, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
@@ -236,6 +252,16 @@ const slug = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLow
 const OBJECT_ID_RE = /^(?!_)(?!.*__)[a-z0-9_]+(?<!_)$/;
 const PERIOD_LABEL = { daily:"Daily", monthly:"Monthly", custom:"Custom" };
 const MAX_RESET_DAY = 28;
+// The accent colors offered on the settings page, besides the theme's and a custom one.
+const ACCENTS = [["#03a9f4", "Light blue"], ["#3f51b5", "Indigo"], ["#009688", "Teal"], ["#43a047", "Green"],
+  ["#ffa000", "Amber"], ["#ef6c17", "Orange"], ["#e53935", "Red"], ["#d81b60", "Pink"], ["#8e24aa", "Purple"]];
+// The text color that reads best on a color: white, or near-black on light colors.
+function onColor(hex) {
+  const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (l + 0.05) >= 3 ? "#ffffff" : "#1a1a1a";
+}
 const NO_AREA = "\u0000none";
 const DAY = 86400000, HOUR = 3600000;
 const STATS_TTL = 5 * 60000;
@@ -352,6 +378,13 @@ class MagnoliaEnergyPanel extends HTMLElement {
     this._load({ quiet:!!this.S.data });
   }
 
+  // The accent color picked in the settings, over the theme's.
+  _applyAccent() {
+    const c = this._settings.accent_color;
+    if (c) { this._wrap.style.setProperty("--accent", c); this._wrap.style.setProperty("--me-on-accent", onColor(c)); }
+    else { this._wrap.style.removeProperty("--accent"); this._wrap.style.removeProperty("--me-on-accent"); }
+  }
+
   _layout() {
     const narrow = this._narrow || (this.clientWidth > 0 && this.clientWidth < 720);
     this._wrap.toggleAttribute("data-narrow", !!narrow);
@@ -397,6 +430,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
   get _tz() { return this.S.data?.time_zone || this._hass?.config?.time_zone || undefined; }
   get _lang() { return this._hass?.locale?.language || this._hass?.language || "en"; }
   _sources() { return this.S.data?.sources || []; }
+  get _settings() { return this.S.data?.settings || { accent_color:null, reading_day:null }; }
   _source(id) { return this._sources().find(s => s.id === id); }
   _meter(id) {
     for (const s of this._sources()) { const m = s.meters.find(x => x.id === id); if (m) return { meter:m, source:s }; }
@@ -466,7 +500,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     this.S.view = view;
     this.S.confirm = null; this.S.picker = null; this.S.error = null;
     if (view.screen !== "add") this.S.add = null;
-    if (view.screen !== "form") this.S.form = null;
+    // The meter form is kept while its reset day is set on the settings page.
+    if (view.screen !== "form" && !(view.screen === "settings" && view.from === "form")) this.S.form = null;
     this._render();
   }
 
@@ -505,6 +540,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   _render() {
     this._layout();
+    this._applyAccent();
     this._renderRail();
     this._renderDetail();
     this._snapshot();
@@ -520,7 +556,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <div class="brand">
             ${this._wrap.hasAttribute("data-narrow") ? `<button class="iconbtn" data-act="menu" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
             <div class="mark">${icon("flash")}</div>
-            <div><h1>Magnolia Energy</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
+            <div class="grow"><h1>Magnolia Energy</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
+            <button class="iconbtn cog" data-act="settings" aria-label="Settings" title="Settings" aria-current="${this.S.view.screen === "settings"}">${icon("cog")}</button>
           </div>
           <div class="search">${icon("search")}<input id="q" class="in" type="search" placeholder="Search devices and meters" aria-label="Search devices and meters" value="${esc(this.S.q)}" autocomplete="off"></div>
         </div>
@@ -592,6 +629,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     else if (v.screen === "meter") html = this._meterPage(this._meter(v.id));
     else if (v.screen === "add" && this.S.add) html = this._addPage();
     else if (v.screen === "form" && this.S.form) html = this._formPage();
+    else if (v.screen === "settings") html = this._settingsPage();
     else html = this._homePage();
     el.innerHTML = html;
     const scroll = el.querySelector(".scroll");
@@ -805,7 +843,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
       objectId: m?.entity_id ? m.entity_id.replace(/^sensor\./, "") : "",
       objectTouched: !!m,
       period: m?.period || "monthly",
-      reset_day: m?.reset_day || 1,
+      // A new meter resets on the provider's meter reading day; none until it is set.
+      reset_day: m?.reset_day || this._settings.reading_day || null,
       every_days: m?.every_days || 7,
       start_date: m?.start_date || iso,
       backfill: true,
@@ -838,7 +877,10 @@ class MagnoliaEnergyPanel extends HTMLElement {
             ${["daily", "monthly", "custom"].map(p => `<button data-act="period" data-period="${p}" aria-pressed="${f.period === p}">${PERIOD_LABEL[p]}</button>`).join("")}
           </div>${err("period")}</div>
         ${f.period === "monthly" ? `<div class="field"><label class="fl" for="f-day">Day of the month it resets</label>
-          <select id="f-day" class="in" ${inv("reset_day")} style="max-width:220px">${days.map(d => `<option value="${d}" ${d === Number(f.reset_day) ? "selected" : ""}>${ordinal(d)}</option>`).join("")}</select>
+          <select id="f-day" class="in" ${inv("reset_day")} style="max-width:320px">
+            ${f.reset_day ? "" : `<option value="" selected disabled hidden>Choose a day</option>`}
+            ${this._settings.reading_day ? "" : `<option value="settings">Set provider meter reading day…</option>`}
+            ${days.map(d => `<option value="${d}" ${d === Number(f.reset_day) ? "selected" : ""}>${ordinal(d)}${d === this._settings.reading_day ? " (meter reading day)" : ""}</option>`).join("")}</select>
           ${err("reset_day")}<p class="hint">At ${esc(this._midnight)}. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
         ${f.period === "custom" ? `<div class="grid2">
           <div class="field"><label class="fl" for="f-days">Every (days)</label>
@@ -891,6 +933,13 @@ class MagnoliaEnergyPanel extends HTMLElement {
   async _preview() {
     const f = this.S.form;
     if (!f) return;
+    if (f.period === "monthly" && !f.reset_day) {
+      this._previewKey = null;
+      f.preview = { error:"Choose the day of the month it resets to see the current cycle." };
+      const el = this.shadowRoot.getElementById("preview");
+      if (el) el.innerHTML = this._previewText();
+      return;
+    }
     const q = new URLSearchParams({ period:f.period });
     if (f.period === "monthly") q.set("reset_day", f.reset_day);
     if (f.period === "custom") { q.set("every_days", f.every_days); q.set("start_date", f.start_date); }
@@ -912,6 +961,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (!f.name.trim()) f.errors.name = "Enter a name.";
     if (!f.objectId) f.errors.object_id = "Enter an entity ID.";
     else if (this._checkOid(f.objectId)) f.errors.object_id = this._checkOid(f.objectId);
+    if (f.period === "monthly" && !f.reset_day) f.errors.reset_day = "Choose the day of the month it resets.";
     if (f.period === "custom") {
       const n = Number(f.every_days);
       if (!Number.isInteger(n) || n < 1 || n > 366) f.errors.every_days = "Enter a whole number of days from 1 to 366.";
@@ -920,7 +970,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (Object.keys(f.errors).length) {
       this._renderDetail();
       const first = Object.keys(f.errors)[0];
-      this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", every_days:"f-days", start_date:"f-start" }[first])?.focus();
+      this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", reset_day:"f-day", every_days:"f-days", start_date:"f-start" }[first])?.focus();
       return;
     }
     const body = { name:f.name.trim(), object_id:f.objectId, period:f.period };
@@ -934,6 +984,52 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (!res) { this._renderDetail(); return; }
     await this._load();
     this._go({ screen:"meter", id:res.meter.id });
+  }
+
+  // ----- settings -----
+
+  _settingsPage() {
+    const st = this._settings, from = this.S.view.from === "form" && this.S.form;
+    const cur = st.accent_color;
+    const custom = cur && !ACCENTS.some(([c]) => c === cur);
+    const theme = getComputedStyle(this).getPropertyValue("--accent").trim() || "#03a9f4";
+    const sw = (c, label) => `<button class="sw" data-act="accent" data-color="${c}" aria-pressed="${cur === c}" aria-label="${label}" title="${label}" style="--c:${c};--on:${onColor(c)}">${icon("check")}</button>`;
+    const days = Array.from({ length:MAX_RESET_DAY }, (_, i) => i + 1);
+    const body = `
+      ${from ? `<div class="info">${icon("info")}<div>Set the day your provider reads the meter, then go back to the meter <b>${esc(from.name || "you are adding")}</b>: it resets on that day.</div></div>` : ""}
+      <div class="sechead"><h3>Accent color</h3></div>
+      <div class="card">
+        <div class="swatches" role="group" aria-label="Accent color">
+          <button class="sw theme" data-act="accent" data-color="" aria-pressed="${!cur}" aria-label="Theme color" title="Theme color" style="--theme-accent:${esc(theme)};--c:${esc(theme)};--on:${onColor(/^#[0-9a-f]{6}$/i.test(theme) ? theme : "#03a9f4")}">${icon("check")}</button>
+          ${ACCENTS.map(([c, label]) => sw(c, label)).join("")}
+          <label class="sw custom" ${custom ? "data-on" : ""} title="Custom color" style="${custom ? `--c:${cur};--on:${onColor(cur)}` : ""}">${icon("check")}<input id="s-color" type="color" value="${esc(cur || "#03a9f4")}" aria-label="Custom color"></label>
+        </div>
+        <p class="hint">Buttons, bars and the graph use it. ${cur ? `Now <span class="mono">${esc(cur)}</span>.` : "Now the color of your Home Assistant theme."}</p>
+      </div>
+      <div class="sechead"><h3>Provider meter reading day</h3></div>
+      <div class="card">
+        <div class="field" style="margin:0">
+          <label class="fl" for="s-day">Day of the month your provider reads the meter</label>
+          <div class="setrow">
+            <select id="s-day" class="in" style="max-width:220px">
+              <option value="" ${st.reading_day ? "" : "selected"}>Not set</option>
+              ${days.map(d => `<option value="${d}" ${d === st.reading_day ? "selected" : ""}>${ordinal(d)}</option>`).join("")}
+            </select>
+          </div>
+          <p class="hint">New monthly meters reset on this day, so they follow your bill. Meters you already have keep their own day. Up to the 28th, so every month has the day.</p>
+        </div>
+      </div>
+      ${from ? `<div class="actions"><span class="spacer"></span><button class="btn primary" data-act="settings-back">${icon("back")}Back to the meter</button></div>` : ""}`;
+    return this._page("Settings", "", "", body);
+  }
+
+  async _saveSettings(patch) {
+    const res = await this._run(() => this._api("PATCH", "magnolia_energy/settings", patch));
+    if (!res) return false;
+    this.S.data = CACHE.data = { ...this.S.data, settings:res.settings };
+    this._applyAccent();
+    this._renderDetail();
+    return true;
   }
 
   // ----- the meter page -----
@@ -1194,6 +1290,17 @@ class MagnoliaEnergyPanel extends HTMLElement {
         break;
       }
       case "dismiss": S.error = null; this._renderDetail(); break;
+      case "settings": this._go({ screen:"settings" }); break;
+      case "accent": this._saveSettings({ accent_color:el.dataset.color || null }); break;
+      case "settings-back": {
+        const f = S.form;
+        if (!f) { this._go({ screen:"home" }); break; }
+        if (!f.reset_day && this._settings.reading_day) f.reset_day = this._settings.reading_day;
+        f.preview = null;
+        this._go({ screen:"form", id:f.meterId || f.sourceId });
+        this._preview();
+        break;
+      }
       case "back": this._go({ screen:"home" }); break;
       case "source": this._go({ screen:"source", id }); break;
       case "meter": this._go({ screen:"meter", id }); break;
@@ -1277,8 +1384,14 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   _onChange(e) {
     const t = e.target, f = this.S.form;
+    if (t.id === "s-color") { this._saveSettings({ accent_color:t.value }); return; }
+    if (t.id === "s-day") { this._saveSettings({ reading_day:t.value ? Number(t.value) : null }); return; }
     if (!f) return;
-    if (t.id === "f-day") { f.reset_day = Number(t.value); this._preview(); }
+    if (t.id === "f-day") {
+      // The first option opens the settings to set the provider's meter reading day.
+      if (t.value === "settings") { this._go({ screen:"settings", from:"form" }); return; }
+      f.reset_day = Number(t.value); delete f.errors.reset_day; this._preview();
+    }
     if (t.id === "f-start") { f.start_date = t.value; this._preview(); }
     if (t.id === "f-backfill") f.backfill = t.checked;
   }

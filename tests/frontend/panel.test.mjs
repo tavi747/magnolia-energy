@@ -74,9 +74,14 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     await $(page, "#f-name").fill("This month");
     assert.equal(await $(page, "#f-oid").inputValue(), "fridge_this_month");
     assert.equal(await $(page, '[data-act="period"][data-period="monthly"]').getAttribute("aria-pressed"), "true");
-    const days = await $(page, "#f-day option").allInnerTexts();
-    assert.equal(days.length, 28);
+    // No provider meter reading day yet: no day is picked for the user (it used to be the 1st).
+    assert.equal(await $(page, "#f-day").inputValue(), "");
+    const days = await $(page, "#f-day option:not([hidden])").allInnerTexts();
+    assert.equal(days.length, 29);
+    assert.equal(days[0], "Set provider meter reading day…");
     assert.equal(days.at(-1), "28th");
+    await $(page, '[data-act="save-meter"]').click();
+    assert.match(await $(page, "#e-reset_day").innerText(), /Choose the day/);
     await $(page, "#f-day").selectOption("15");
     await page.waitForTimeout(50);
     assert.match(await $(page, "#preview").innerText(), /Current cycle/);
@@ -250,6 +255,7 @@ test("opened again, the panel shows what it loaded before at once and fetches on
     await addDevice(page, "Fridge");
     await $(page, '.dact [data-act="add-meter"]').click();
     await $(page, "#f-name").fill("This month");
+    await $(page, "#f-day").selectOption("1");
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(200);
     const first = (await page.evaluate(() => window.__calls)).filter(c => c.ws);
@@ -316,6 +322,7 @@ test("rooms and devices fold in the sidebar without opening anything, and stay f
       await $(page, '.dact [data-act="add-meter"]').click();
       await $(page, "#f-name").fill(name);
       if (name === "Today") await $(page, '[data-act="period"][data-period="daily"]').click();
+      else await $(page, "#f-day").selectOption("1");
       await $(page, '[data-act="save-meter"]').click();
       await page.waitForTimeout(150);
       await $(page, '#railList [data-act="source"]').filter({ hasText:"Fridge" }).click();
@@ -367,6 +374,86 @@ test("rooms and devices fold in the sidebar without opening anything, and stay f
     await $(page, '#railList .sect').filter({ hasText:"Laundry" }).click();
     await $(page, '#railList .drow [data-act="fold"]').first().click();
     assert.deepEqual((await names()).sort(), ["Fridge", "This month", "Today", "Washer"]);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("settings: the accent color and the provider meter reading day, kept by the integration", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await $(page, '[data-act="settings"]').click();
+    assert.equal(await $(page, ".dtitle h2").innerText(), "Settings");
+    assert.equal(await $(page, '[data-act="settings"]').getAttribute("aria-current"), "true");
+    // The theme's color until one is picked.
+    assert.equal(await $(page, '.sw[data-color=""]').getAttribute("aria-pressed"), "true");
+    await $(page, '.sw[data-color="#ef6c17"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await $(page, '.sw[data-color="#ef6c17"]').getAttribute("aria-pressed"), "true");
+    const accent = () => page.evaluate(() => getComputedStyle(document.querySelector("magnolia-energy-panel").shadowRoot.querySelector(".rfoot .btn.primary")).backgroundColor);
+    assert.equal(await accent(), "rgb(239, 108, 23)");
+    // A custom color.
+    await $(page, "#s-color").evaluate(el => { el.value = "#123456"; el.dispatchEvent(new Event("change", { bubbles:true })); });
+    await page.waitForTimeout(50);
+    assert.equal(await accent(), "rgb(18, 52, 86)");
+    assert.equal(await $(page, ".sw.custom").getAttribute("data-on"), "");
+
+    await $(page, "#s-day").selectOption("18");
+    await page.waitForTimeout(50);
+    await shot(page, "settings");
+    const patches = (await page.evaluate(() => window.__calls)).filter(c => c.path === "magnolia_energy/settings").map(c => c.body);
+    assert.deepEqual(patches, [{ accent_color:"#ef6c17" }, { accent_color:"#123456" }, { reading_day:18 }]);
+
+    // New monthly meters reset on that day; the settings option is gone.
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    assert.equal(await $(page, "#f-day").inputValue(), "18");
+    assert.equal(await $(page, '#f-day option[value="settings"]').count(), 0);
+    assert.match(await $(page, '#f-day option[value="18"]').innerText(), /18th \(meter reading day\)/);
+
+    // Back to the theme's color.
+    await $(page, '[data-act="settings"]').click();
+    await $(page, '.sw[data-color=""]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await accent(), "rgb(3, 169, 244)");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("with no meter reading day yet, the reset day list leads to the settings and back to the form", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Bill");
+    await shot(page, "reset-day-unset");
+    await $(page, "#f-day").selectOption("settings");
+    assert.equal(await $(page, ".dtitle h2").innerText(), "Settings");
+    assert.match(await $(page, ".info").first().innerText(), /go back to the meter Bill/);
+    await $(page, "#s-day").selectOption("9");
+    await page.waitForTimeout(50);
+    await $(page, '[data-act="settings-back"]').click();
+    await page.waitForTimeout(50);
+    // The form is as it was, with the new day picked.
+    assert.equal(await $(page, ".dtitle h2").innerText(), "Add meter");
+    assert.equal(await $(page, "#f-name").inputValue(), "Bill");
+    assert.equal(await $(page, "#f-day").inputValue(), "9");
+    assert.match(await $(page, "#preview").innerText(), /Current cycle/);
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(150);
+    const call = (await page.evaluate(() => window.__calls)).find(c => c.path === "magnolia_energy/meters");
+    assert.equal(call.body.reset_day, 9);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("the dark theme with a light accent color keeps the button text readable", async () => {
+  const { browser, page, errors } = await open({ dark:true, settings:{ accent_color:"#ffa000", reading_day:5 } });
+  try {
+    const btn = $(page, ".rfoot .btn.primary");
+    assert.equal(await btn.evaluate(el => getComputedStyle(el).color), "rgb(26, 26, 26)");
+    await $(page, '[data-act="settings"]').click();
+    assert.equal(await $(page, "#s-day").inputValue(), "5");
+    await shot(page, "settings-dark");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

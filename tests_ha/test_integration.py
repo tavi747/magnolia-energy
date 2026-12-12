@@ -173,6 +173,29 @@ async def test_cycle_preview(hass, hass_client, setup):
     assert resp.status == 400
 
 
+async def test_settings_are_kept_with_the_meters(hass, hass_client, setup):
+    entry, device, _ = setup
+    client = await hass_client()
+    state = await (await client.get("/api/magnolia_energy/state")).json()
+    assert state["settings"] == {"accent_color": None, "reading_day": None}
+
+    resp = await client.patch("/api/magnolia_energy/settings", json={"reading_day": 29})
+    assert resp.status == 400 and (await resp.json())["field"] == "reading_day"
+    resp = await client.patch("/api/magnolia_energy/settings", json={"reading_day": 18})
+    assert resp.status == 200, await resp.text()
+    resp = await client.patch("/api/magnolia_energy/settings", json={"accent_color": "#EF6C17"})
+    assert (await resp.json())["settings"] == {"accent_color": "#ef6c17", "reading_day": 18}
+
+    # Adding a meter keeps the settings, and they survive a reload.
+    source = (await (await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})).json())["source"]
+    await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "Bill", "object_id": "fridge_bill", "period": "monthly", "reset_day": 18})
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    state = await (await client.get("/api/magnolia_energy/state")).json()
+    assert state["settings"] == {"accent_color": "#ef6c17", "reading_day": 18}
+    assert state["sources"][0]["meters"][0]["reset_day"] == 18
+
+
 async def test_new_meter_counts_from_the_cycle_start(recorder_mock, hass, hass_client, hass_admin_user, setup, freezer):
     from homeassistant.components.recorder.statistics import async_import_statistics
     from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done

@@ -9,6 +9,7 @@ from custom_components.magnolia_energy.model import (
     clean_name,
     clean_object_id,
     clean_period,
+    clean_settings,
 )
 
 TODAY = date(2026, 12, 12)
@@ -71,3 +72,31 @@ def test_unknown_period():
     with pytest.raises(FieldError) as err:
         clean_period({"period": "weekly"}, TODAY)
     assert err.value.field == "period"
+
+
+def test_settings_start_unset_and_change_one_field_at_a_time():
+    assert clean_settings({}, {}) == {"accent_color": None, "reading_day": None}
+    current = clean_settings({"accent_color": " #EF6C17 "}, {})
+    assert current == {"accent_color": "#ef6c17", "reading_day": None}
+    current = clean_settings({"reading_day": "18"}, current)
+    assert current == {"accent_color": "#ef6c17", "reading_day": 18}
+    assert clean_settings({"accent_color": None, "reading_day": ""}, current) == {"accent_color": None, "reading_day": None}
+    # Unknown keys are dropped.
+    assert clean_settings({"x": 1}, {"x": 2, "reading_day": 3}) == {"accent_color": None, "reading_day": 3}
+
+
+@pytest.mark.parametrize(
+    ("data", "field"),
+    [
+        ({"accent_color": "red"}, "accent_color"),
+        ({"accent_color": "#fff"}, "accent_color"),
+        ({"accent_color": 5}, "accent_color"),
+        ({"reading_day": 0}, "reading_day"),
+        ({"reading_day": 29}, "reading_day"),
+        ({"reading_day": True}, "reading_day"),
+    ],
+)
+def test_invalid_settings(data, field):
+    with pytest.raises(FieldError) as err:
+        clean_settings(data, {})
+    assert err.value.field == field

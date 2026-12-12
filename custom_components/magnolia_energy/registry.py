@@ -14,7 +14,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import CONF_METERS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
+from .const import CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
+from .model import clean_settings
 
 
 def sources(entry: ConfigEntry) -> list[dict[str, Any]]:
@@ -23,6 +24,11 @@ def sources(entry: ConfigEntry) -> list[dict[str, Any]]:
 
 def meters(entry: ConfigEntry) -> list[dict[str, Any]]:
     return list(entry.options.get(CONF_METERS, []))
+
+
+def settings(entry: ConfigEntry) -> dict[str, Any]:
+    """The panel's settings, with a value for each of them."""
+    return clean_settings({}, dict(entry.options.get(CONF_SETTINGS) or {}))
 
 
 def meter_unique_id(meter_id: str) -> str:

@@ -35,13 +35,22 @@ On a device's page, select **Add meter**:
 - **Entity ID**: `sensor.` and the ID you choose. It follows the name until you type your own. An ID that another entity uses is refused.
 - **Resets**:
   - **Daily**: at midnight.
-  - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too).
+  - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too). A new meter starts on your provider's meter reading day (see [Settings](#settings)); until you set it, the list's first choice, **Set provider meter reading day…**, takes you there and back.
   - **Custom**: every *N* days (1 to 366), counted from a date you pick.
 - **Count from the start of the current cycle** (on by default): the meter starts with the energy the sensor recorded since the cycle began, from Home Assistant's statistics. Turned off, the meter starts at 0.
 
 <img src="docs/images/meter-form.png" alt="The meter form: name, entity ID, reset period and day, and the current cycle" width="600">
 
 You can change a meter later (name, entity ID, period): its total so far is kept, and the next reset follows the new settings. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
+
+## Settings
+
+Select the gear next to the panel's name:
+
+- **Accent color**: your theme's color, one of a few presets, or any color you pick. Buttons, bars and the graph use it.
+- **Provider meter reading day**: the day of the month your provider reads the meter (1st to 28th). New monthly meters reset on it; meters you already have keep their own day.
+
+Both are kept by the integration, so every browser shows the same.
 
 ## The meter page
 
