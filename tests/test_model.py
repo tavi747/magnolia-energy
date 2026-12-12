@@ -11,6 +11,7 @@ from custom_components.magnolia_energy.model import (
     clean_period,
     clean_settings,
     default_object_id,
+    plan_default_ids,
     slugify,
 )
 
@@ -133,3 +134,51 @@ def test_default_object_id_taken_gets_a_number():
 def test_slugify():
     assert slugify("  Bedroom -- North!! ") == "bedroom_north"
     assert slugify(None) == ""
+
+
+def test_plan_default_ids():
+    items = [
+        ("a", "fridge_bill", "monthly", "Kitchen", "Fridge"),
+        ("b", "me_energy_daily_kitchen_fridge", "daily", "Kitchen", "Fridge"),
+        ("c", "old_one", "daily", "Kitchen", "Fridge"),
+        ("d", "x", "custom", None, "Grid"),
+    ]
+    # Another entity holds the custom default: numbered.
+    plan = plan_default_ids(items, {"me_energy_custom_grid"}.__contains__)
+    assert plan == {
+        "a": "me_energy_monthly_kitchen_fridge",
+        "b": "me_energy_daily_kitchen_fridge",  # already on its default: kept
+        "c": "me_energy_daily_kitchen_fridge_2",
+        "d": "me_energy_custom_grid_2",
+    }
+    # Run again on the result: nothing changes.
+    again = [(m, plan[m], p, r, d) for m, _, p, r, d in items]
+    assert plan_default_ids(again, {"me_energy_custom_grid"}.__contains__) == plan
+
+
+def test_plan_default_ids_swaps_between_meters():
+    # Each meter holds the other's default: both move, none gets a number.
+    items = [
+        ("a", "me_energy_daily_kitchen_fridge", "monthly", "Kitchen", "Fridge"),
+        ("b", "me_energy_monthly_kitchen_fridge", "daily", "Kitchen", "Fridge"),
+    ]
+    assert plan_default_ids(items) == {
+        "a": "me_energy_monthly_kitchen_fridge",
+        "b": "me_energy_daily_kitchen_fridge",
+    }
+
+
+def test_plan_default_ids_keeps_a_numbered_default():
+    items = [
+        ("a", "me_energy_daily_kitchen_fridge_2", "daily", "Kitchen", "Fridge"),
+        ("b", "me_energy_daily_kitchen_fridge", "daily", "Kitchen", "Fridge"),
+    ]
+    assert plan_default_ids(items) == {
+        "a": "me_energy_daily_kitchen_fridge_2",
+        "b": "me_energy_daily_kitchen_fridge",
+    }
+
+
+def test_plan_default_ids_drops_a_number_that_is_not_needed():
+    items = [("a", "me_energy_daily_kitchen_fridge_3", "daily", "Kitchen", "Fridge")]
+    assert plan_default_ids(items) == {"a": "me_energy_daily_kitchen_fridge"}
