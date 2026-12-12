@@ -206,7 +206,6 @@ const MAX_RESET_DAY = 28;
 const NO_AREA = "\u0000none";
 const DAY = 86400000, HOUR = 3600000;
 const STATS_TTL = 5 * 60000;
-
 const MAX_LIST = 200;
 
 const ordinal = n => {
