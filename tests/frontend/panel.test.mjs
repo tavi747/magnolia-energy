@@ -293,43 +293,6 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
   } finally { await browser.close(); }
 });
 
-test("devices group by area in the sidebar; search; removing a device", async () => {
-  const { browser, page, errors } = await open();
-  try {
-    await addDevice(page, "Fridge");
-    await addDevice(page, "Washer", "sensor.washer_energy");
-    await addDevice(page, "Water heater", "sensor.circuit_7");
-    assert.deepEqual(await $(page, "#railList .sect").allInnerTexts(), ["BASEMENT", "KITCHEN", "LAUNDRY"]);
-    await $(page, "#q").fill("wash");
-    assert.deepEqual(await $(page, "#railList .dname").allInnerTexts(), ["Washer"]);
-    await $(page, "#q").fill("");
-    // An added device is not offered again.
-    await $(page, '[data-act="add"]').first().click();
-    assert.equal(await $(page, '[data-act="add-device"][data-id="d-fridge"]').isDisabled(), true);
-    await $(page, '[data-act="cancel-add"]').click();
-    await $(page, '#railList [data-act="source"]').filter({ hasText:"Washer" }).click();
-    await $(page, '[data-act="ask-remove-source"]').click();
-    await $(page, '[data-act="remove-source"]').click();
-    await page.waitForTimeout(100);
-    assert.deepEqual(await $(page, "#railList .sect").allInnerTexts(), ["BASEMENT", "KITCHEN"]);
-    assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
-});
-
-test("on a phone the list and the pages take turns, with a back button", async () => {
-  const { browser, page, errors } = await open({ narrow:true, width:390 });
-  try {
-    assert.equal(await $(page, "#rail").isVisible(), true);
-    assert.equal(await $(page, "#detail").isVisible(), false);
-    await addDevice(page, "Fridge");
-    assert.equal(await $(page, "#rail").isVisible(), false);
-    await $(page, '[data-act="back"]').click();
-    assert.equal(await $(page, "#rail").isVisible(), true);
-    await shot(page, "phone-list");
-    assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
-});
-
 test("the graph shows as a curve, bars or a table, and the choice is kept", async () => {
   const { browser, page, errors } = await open();
   try {
@@ -375,6 +338,43 @@ test("the graph shows as a curve, bars or a table, and the choice is kept", asyn
     await $(page, '#railList [data-act="meter"]').click();
     await page.waitForTimeout(150);
     assert.equal(await pressed(), "Graph");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("devices group by area in the sidebar; search; removing a device", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await addDevice(page, "Washer", "sensor.washer_energy");
+    await addDevice(page, "Water heater", "sensor.circuit_7");
+    assert.deepEqual(await $(page, "#railList .sect").allInnerTexts(), ["BASEMENT", "KITCHEN", "LAUNDRY"]);
+    await $(page, "#q").fill("wash");
+    assert.deepEqual(await $(page, "#railList .dname").allInnerTexts(), ["Washer"]);
+    await $(page, "#q").fill("");
+    // An added device is not offered again.
+    await $(page, '[data-act="add"]').first().click();
+    assert.equal(await $(page, '[data-act="add-device"][data-id="d-fridge"]').isDisabled(), true);
+    await $(page, '[data-act="cancel-add"]').click();
+    await $(page, '#railList [data-act="source"]').filter({ hasText:"Washer" }).click();
+    await $(page, '[data-act="ask-remove-source"]').click();
+    await $(page, '[data-act="remove-source"]').click();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await $(page, "#railList .sect").allInnerTexts(), ["BASEMENT", "KITCHEN"]);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("on a phone the list and the pages take turns, with a back button", async () => {
+  const { browser, page, errors } = await open({ narrow:true, width:390 });
+  try {
+    assert.equal(await $(page, "#rail").isVisible(), true);
+    assert.equal(await $(page, "#detail").isVisible(), false);
+    await addDevice(page, "Fridge");
+    assert.equal(await $(page, "#rail").isVisible(), false);
+    await $(page, '[data-act="back"]').click();
+    assert.equal(await $(page, "#rail").isVisible(), true);
+    await shot(page, "phone-list");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

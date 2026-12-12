@@ -207,6 +207,21 @@ const NO_AREA = "\u0000none";
 const DAY = 86400000, HOUR = 3600000;
 const STATS_TTL = 5 * 60000;
 
+const MAX_LIST = 200;
+
+const ordinal = n => {
+  const s = ["th", "st", "nd", "rd"], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+};
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The smallest "nice" number (1, 2, 2.5 or 5 times a power of ten) at or above v.
+function niceCeil(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v - 1e-9) return m * p;
+  return 10 * p;
+}
+
 // How a meter's graph is shown: a curve, bars or a table. Kept in the browser
 // between visits; also kept here, for browsers that refuse local storage.
 const CHART_VIEWS = [["curve", "Graph"], ["bars", "Bars"], ["table", "Table"]];
@@ -237,20 +252,6 @@ function smoothPath(pts) {
     path += `C${x0 + dx},${y0 + m[i] * dx} ${x1 - dx},${y1 - m[i + 1] * dx} ${x1},${y1}`;
   }
   return path;
-}
-const MAX_LIST = 200;
-
-const ordinal = n => {
-  const s = ["th", "st", "nd", "rd"], v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-};
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-// The smallest "nice" number (1, 2, 2.5 or 5 times a power of ten) at or above v.
-function niceCeil(v) {
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v - 1e-9) return m * p;
-  return 10 * p;
 }
 
 class MagnoliaEnergyPanel extends HTMLElement {
