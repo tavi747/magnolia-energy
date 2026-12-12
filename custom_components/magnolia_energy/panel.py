@@ -19,9 +19,10 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
     """Serve the panel script, register the API and the sidebar entry."""
     data = hass.data.setdefault(DOMAIN, {})
     # Static paths and HTTP views cannot be unregistered: once per run.
+    # Cached by the browser: the script's URL changes with its content (?v=).
     if not data.get("http_registered"):
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(STATIC_BASE_URL, str(FRONTEND_DIR), cache_headers=False)]
+            [StaticPathConfig(STATIC_BASE_URL, str(FRONTEND_DIR), cache_headers=True)]
         )
         async_register_api(hass)
         data["http_registered"] = True

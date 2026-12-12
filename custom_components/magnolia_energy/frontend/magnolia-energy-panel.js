@@ -200,12 +200,18 @@ const MAX_RESET_DAY = 28;
 const NO_AREA = "\u0000none";
 const DAY = 86400000, HOUR = 3600000;
 const STATS_TTL = 5 * 60000;
+
+// Home Assistant builds the panel again each time its sidebar entry is opened,
+// but this script stays loaded. What was loaded last time is kept here, so the
+// panel shows it at once and refreshes it in the background.
+const CACHE = { data:null, stats:{} };
 const MAX_LIST = 200;
 
 const ordinal = n => {
   const s = ["th", "st", "nd", "rd"], v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
+const rowStart = r => typeof r.start === "number" ? r.start : Date.parse(r.start);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The smallest "nice" number (1, 2, 2.5 or 5 times a power of ten) at or above v.
@@ -220,9 +226,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
     super();
     this.attachShadow({ mode:"open" });
     this.S = {
-      data:null, loading:true, loadErr:null, error:null, q:"",
+      data:CACHE.data, loading:!CACHE.data, loadErr:null, error:null, q:"",
       view:{ screen:"home" }, add:null, form:null, confirm:null, picker:null,
-      stats:{}, table:false,
+      stats:CACHE.stats, table:false,
     };
     this._narrow = false;
     this._started = false;
@@ -261,7 +267,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       if (w && w !== lastWidth) { lastWidth = w; this._drawChart(); }
     });
     this._render();
-    this._load();
+    this._load({ quiet:!!this.S.data });
   }
 
   _layout() {
@@ -270,11 +276,15 @@ class MagnoliaEnergyPanel extends HTMLElement {
     this._wrap.dataset.screen = this.S.view.screen;
   }
 
-  async _load() {
+  // quiet: a refresh behind what is already shown, redrawn only if something changed.
+  async _load({ quiet = false } = {}) {
     try {
-      this.S.data = await this._api("GET", "magnolia_energy/state");
+      const data = await this._api("GET", "magnolia_energy/state");
+      if (quiet && JSON.stringify(data) === JSON.stringify(this.S.data)) return;
+      this.S.data = CACHE.data = data;
       this.S.loadErr = null;
     } catch (e) {
+      if (quiet) return;
       this.S.loadErr = errMsg(e);
     }
     this.S.loading = false;
@@ -888,19 +898,24 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (box) { this._resize.disconnect(); this._resize.observe(box); }
     const key = this._chartKey(s, c);
     const cached = this.S.stats[key];
-    if (cached?.rows && Date.now() - cached.at < STATS_TTL) { this._drawChart(); return; }
-    if (cached?.pending) { this._drawChart(); return; }
+    // What is cached shows at once, even while newer rows are fetched.
+    this._drawChart();
+    if (cached?.pending || (cached?.rows && !cached.error && Date.now() - cached.at < STATS_TTL)) return;
     this.S.stats[key] = { ...(cached || {}), pending:true };
-    let rows = [], error = null;
+    // Hours, days and weeks that are over do not change: only the last one
+    // cached (it may still have been filling) and those after it are fetched.
+    const old = cached?.rows && !cached.error ? cached.rows : [];
+    const from = old.length ? rowStart(old[old.length - 1]) : c.start;
+    let rows = old, error = null;
     try {
       const res = await this._hass.callWS({
         type:"recorder/statistics_during_period",
-        start_time:new Date(c.start).toISOString(), end_time:new Date(c.end).toISOString(),
+        start_time:new Date(from).toISOString(), end_time:new Date(c.end).toISOString(),
         statistic_ids:[s.entity_id], period:this._chartPeriod(c), types:["change"],
       });
-      rows = (res && res[s.entity_id]) || [];
+      rows = [...old.filter(r => rowStart(r) < from), ...((res && res[s.entity_id]) || [])];
     } catch (e) { error = errMsg(e); }
-    this.S.stats[key] = { rows, error, at:Date.now() };
+    this.S.stats[key] = error && old.length ? { rows:old, error:null, at:Date.now() } : { rows, error, at:Date.now() };
     this._drawChart();
   }
 
@@ -910,7 +925,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const n = Math.max(1, Math.round((c.end - c.start) / step));
     const slots = Array.from({ length:n }, (_, i) => ({ i, start:c.start + i * step, value:null }));
     for (const r of rows) {
-      const start = typeof r.start === "number" ? r.start : Date.parse(r.start);
+      const start = rowStart(r);
       // Rounding absorbs the hour a day gains or loses when the clocks change.
       const i = Math.min(Math.max(Math.round((start - c.start) / step), 0), n - 1);
       if (r.change != null) slots[i].value = (slots[i].value || 0) + Number(r.change);
