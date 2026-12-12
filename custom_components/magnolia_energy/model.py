@@ -130,6 +130,44 @@ def default_object_id(
     return object_id
 
 
+def plan_default_ids(
+    items: list[tuple[str, str, str, str | None, str | None]],
+    taken_by_others: Callable[[str], bool] = lambda _: False,
+) -> dict[str, str]:
+    """The default object ID of each meter, for resetting them all at once.
+
+    items: (meter id, current object ID, period, room, device), in a stable order.
+    taken_by_others: whether an entity that is not one of these meters has the ID.
+    The meters' own IDs are free for each other, since they all move together.
+    A meter that already has its default (or a numbered one of it that no other
+    meter of the batch claims) keeps it, so a reset run twice changes nothing.
+    Returns meter id -> new object ID, for every item.
+    """
+    assigned: set[str] = set()
+    result: dict[str, str] = {}
+
+    def base(period: str, room: str | None, device: str | None) -> str:
+        return default_object_id(period, room, device, taken_by_others)
+
+    # First the meters already on their unnumbered default: they keep it.
+    for meter_id, current, period, room, device in items:
+        if current == base(period, room, device) and current not in assigned:
+            result[meter_id] = current
+            assigned.add(current)
+    for meter_id, current, period, room, device in items:
+        if meter_id in result:
+            continue
+        new = default_object_id(period, room, device, lambda o: o in assigned or taken_by_others(o))
+        # The unnumbered default is not free: a numbered one it already has is kept.
+        stem = default_object_id(period, room, device)
+        numbered = re.fullmatch(re.escape(stem) + r"_([2-9]|[1-9][0-9]+)", current or "")
+        if new != stem and numbered and current not in assigned and not taken_by_others(current):
+            new = current
+        result[meter_id] = new
+        assigned.add(new)
+    return result
+
+
 def clean_period(data: dict[str, Any], today: date) -> dict[str, Any]:
     """The period settings of a meter: period, and reset_day or every_days and start_date."""
     period = data.get("period")

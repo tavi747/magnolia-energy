@@ -24,10 +24,12 @@ from .meter import ENERGY_UNITS
 from .model import FieldError, clean_name, clean_object_id, clean_period, clean_settings
 from .registry import (
     async_apply,
+    async_reset_entity_ids,
     default_meter_object_id,
     entity_id_taken,
     meter_entity_id,
     meters,
+    plan_entity_id_reset,
     settings,
     source_info,
     sources,
@@ -37,7 +39,15 @@ from .registry import (
 @callback
 def async_register_api(hass: HomeAssistant) -> None:
     for view in (
-        StateView, SourcesView, SourceView, MetersView, MeterView, DefaultObjectIdView, CycleView, SettingsView
+        StateView,
+        SourcesView,
+        SourceView,
+        MetersView,
+        MeterView,
+        DefaultObjectIdView,
+        ResetEntityIdsView,
+        CycleView,
+        SettingsView,
     ):
         hass.http.register_view(view())
 
@@ -365,6 +375,31 @@ class DefaultObjectIdView(_View):
             return _error(HTTPStatus.BAD_REQUEST, "Choose daily, monthly or custom.", "period")
         own = meter_entity_id(hass, query["meter_id"]) if query.get("meter_id") else None
         return self.json({"object_id": default_meter_object_id(hass, source, query["period"], own)})
+
+
+class ResetEntityIdsView(_View):
+    """Every meter's entity ID back to its default (the settings page).
+
+    GET lists the renames it would make; POST makes them and lists them.
+    Meters already on their default are left out.
+    """
+
+    url = f"{API_BASE}/reset_entity_ids"
+    name = f"api:{DOMAIN}:reset_entity_ids"
+
+    async def get(self, request: web.Request) -> web.Response:
+        checked = self._check(request)
+        if isinstance(checked, web.Response):
+            return checked
+        hass, entry = checked
+        return self.json({"changes": plan_entity_id_reset(hass, entry)})
+
+    async def post(self, request: web.Request) -> web.Response:
+        checked = self._check(request)
+        if isinstance(checked, web.Response):
+            return checked
+        hass, entry = checked
+        return self.json({"changes": async_reset_entity_ids(hass, entry)})
 
 
 class CycleView(_View):

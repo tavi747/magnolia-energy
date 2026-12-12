@@ -328,3 +328,50 @@ async def test_default_entity_ids(hass, hass_client, hass_admin_user, setup):
     dr.async_get(hass).async_update_device(ours.id, area_id=None)
     dr.async_get(hass).async_update_device(device.id, area_id=None)
     assert await default("monthly") == "me_energy_monthly_fridge_plug"
+
+
+async def test_reset_all_entity_ids(hass, hass_client, hass_admin_user, setup):
+    """Settings: every meter back to its default ID, listed first, applied on POST."""
+    entry, device, kitchen = setup
+    client = await _client(hass, hass_client, hass_admin_user)
+    resp = await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})
+    source = (await resp.json())["source"]
+
+    async def add(name, period, object_id=None):
+        body = {"source_id": source["id"], "name": name, "period": period, "reset_day": 1, "every_days": 7, "backfill": False}
+        if object_id:
+            body["object_id"] = object_id
+        resp = await client.post("/api/magnolia_energy/meters", json=body)
+        assert resp.status == 200, await resp.text()
+        return (await resp.json())["meter"]
+
+    # Two meters hold each other's defaults, one is custom-named, one is already on its default.
+    swap_a = await add("A", "monthly", "me_energy_daily_kitchen_fridge_plug")
+    swap_b = await add("B", "daily", "me_energy_monthly_kitchen_fridge_plug")
+    named = await add("Bill", "custom", "fridge_bill")
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.me_energy_custom_kitchen_fridge_plug", "1")  # another entity holds this default
+
+    resp = await client.get("/api/magnolia_energy/reset_entity_ids")
+    assert resp.status == 200, await resp.text()
+    changes = {c["meter_id"]: (c["old"], c["new"]) for c in (await resp.json())["changes"]}
+    assert changes == {
+        swap_a["id"]: ("sensor.me_energy_daily_kitchen_fridge_plug", "sensor.me_energy_monthly_kitchen_fridge_plug"),
+        swap_b["id"]: ("sensor.me_energy_monthly_kitchen_fridge_plug", "sensor.me_energy_daily_kitchen_fridge_plug"),
+        named["id"]: ("sensor.fridge_bill", "sensor.me_energy_custom_kitchen_fridge_plug_2"),
+    }
+    # Nothing is renamed by the preview.
+    assert er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"meter_{named['id']}") == "sensor.fridge_bill"
+
+    resp = await client.post("/api/magnolia_energy/reset_entity_ids")
+    assert resp.status == 200, await resp.text()
+    assert len((await resp.json())["changes"]) == 3
+    await hass.async_block_till_done()
+    ent_reg = er.async_get(hass)
+    for meter_id, (_, new) in changes.items():
+        assert ent_reg.async_get_entity_id("sensor", DOMAIN, f"meter_{meter_id}") == new
+    assert hass.states.get("sensor.me_energy_custom_kitchen_fridge_plug_2") is not None
+
+    # Already all on their defaults: nothing to do.
+    resp = await client.get("/api/magnolia_energy/reset_entity_ids")
+    assert (await resp.json())["changes"] == []
