@@ -102,7 +102,11 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
     const api = async (method, path, body) => {
       window.__calls.push({ method, path, body });
       const [route, query] = path.replace(/^magnolia_energy\//, "").split("?");
-      if (method === "GET" && route === "state") return JSON.parse(JSON.stringify(db));
+      if (method === "GET" && route === "state") {
+        // window.__stateDelay (ms): a slow Home Assistant answering the full state.
+        if (window.__stateDelay) await new Promise(r => setTimeout(r, window.__stateDelay));
+        return JSON.parse(JSON.stringify(db));
+      }
       if (method === "GET" && route === "cycle") {
         const q = new URLSearchParams(query);
         if (q.get("period") === "monthly" && Number(q.get("reset_day")) > 28) return fail(400, "bad", "reset_day");

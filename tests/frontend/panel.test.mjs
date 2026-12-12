@@ -527,3 +527,29 @@ test("settings: reset all entity IDs lists the renames, then makes them", async 
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test("saving a meter goes back to its page without waiting for the full refresh", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Today");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(150);
+    // From now on the full state takes 3 s to come back.
+    await page.evaluate(() => { window.__stateDelay = 3000; });
+    await $(page, '[data-act="edit-meter"]').click();
+    await $(page, "#f-name").fill("Kitchen today");
+    await $(page, "#f-oid").fill("fridge_today");
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(150);
+    assert.equal(await $(page, ".dtitle h2").innerText(), "Kitchen today");
+    assert.match(await $(page, ".dtitle p").innerText(), /sensor\.fridge_today/);
+    assert.match(await $(page, "#railList").innerText(), /Kitchen today/);
+    // The refresh behind it lands later and changes nothing on the page.
+    await page.waitForTimeout(3100);
+    assert.equal(await $(page, ".dtitle h2").innerText(), "Kitchen today");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
