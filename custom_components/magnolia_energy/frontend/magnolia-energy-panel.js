@@ -89,7 +89,7 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .sect{display:flex;align-items:center;gap:6px;width:calc(100% - 20px - var(--sl) - var(--sr));min-height:32px;margin:8px calc(10px + var(--sr)) 2px calc(10px + var(--sl));padding:0 8px 0 6px;border:0;border-radius:8px;background:transparent;text-align:left;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text2)}
 .sect:hover{background:var(--me-soft)}
 .sect span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fold .i{width:18px;height:18px;opacity:.7;transform:rotate(90deg);transition:transform .15s}
+.fold .i{width:18px;height:18px;transform:rotate(90deg);transition:transform .15s}
 .fold[aria-expanded="false"] .i{transform:none}
 .devlist{list-style:none;margin:0 calc(10px + var(--sr)) 0 calc(10px + var(--sl));padding:0}
 .devlist ul{list-style:none;margin:0;padding:0}
@@ -100,21 +100,24 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .devlist li::before,.devlist li::after{content:"";position:absolute;pointer-events:none;border:0 dotted color-mix(in srgb,var(--text) 28%,transparent)}
 .devlist>li::before{left:15px;top:-2px;bottom:0;border-left-width:1px}
 .devlist>li:last-child::before{bottom:auto;height:31px}
-.devlist>li::after{left:16px;top:29px;width:8px;border-top-width:1px}
-.mlist>li::before{left:43px;top:-2px;bottom:0;border-left-width:1px}
+.devlist>li::after{left:16px;top:29px;width:6px;border-top-width:1px}
+.mlist>li::before{left:34px;top:-2px;bottom:0;border-left-width:1px}
 .mlist>li:last-child::before{bottom:auto;height:26px}
-.mlist>li::after{left:44px;top:24px;width:10px;border-top-width:1px}
+.mlist>li::after{left:35px;top:24px;width:13px;border-top-width:1px}
+/* Each device's fold button sits on the tree, left of the device's own button
+   (which opens the device), like the rooms' chevrons. */
 .drow{display:flex;align-items:center}
 .drow .dev{flex:1;min-width:0}
-.drow .fold{flex:none;display:grid;place-items:center;width:36px;height:36px;margin-left:-40px;margin-right:4px;border:0;border-radius:10px;background:transparent;color:var(--text2);position:relative}
-.drow .fold:hover{background:var(--me-soft2)}
-.drow .dev.hasfold{padding-right:44px}
+.drow .fold{flex:none;display:grid;place-items:center;width:28px;height:44px;margin:0 0 2px 20px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--text2)}
+.drow .fold:hover{background:var(--me-soft);color:var(--text)}
+.drow .fold:disabled{cursor:default;opacity:.35}
+.drow .fold:disabled:hover{background:transparent;color:var(--text2)}
 .dev{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:58px;padding:8px 12px 8px 14px;border:0;border-radius:14px;background:transparent;text-align:left;margin-bottom:2px;color:var(--text)}
 .dev:hover{background:var(--me-soft)}
 .dev[aria-current="true"]{background:var(--me-soft2)}
 .dev[aria-current="true"]::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:var(--accent)}
-.devlist>li>.drow>.dev{margin-left:26px;width:calc(100% - 26px);padding-left:6px}
-.dev.mtr{min-height:48px;margin-left:56px;width:calc(100% - 56px);padding-left:26px}
+.devlist>li>.drow>.dev{padding-left:8px}
+.dev.mtr{min-height:48px;margin-left:48px;width:calc(100% - 48px);padding-left:28px}
 .dev .di{width:22px;height:22px;color:var(--text2)}
 .dev .md{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none;margin-left:-20px;margin-right:2px}
 .dtxt{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -559,11 +562,12 @@ class MagnoliaEnergyPanel extends HTMLElement {
       ${open(fk) ? `<ul class="devlist">${groups.get(key).sort((a, b) => a.s.name.localeCompare(b.s.name)).map(({ s, meters }) => {
         const showMeters = meters.length && open(`d:${s.id}`);
         return `
-        <li><div class="drow"><button class="dev${meters.length ? " hasfold" : ""}" data-act="source" data-id="${esc(s.id)}" aria-current="${v.screen === "source" && v.id === s.id}">
+        <li><div class="drow">${meters.length ? `<button class="fold" ${fold(`d:${s.id}`, s.name)}>${icon("chev")}</button>`
+          : `<button class="fold" disabled aria-label="${esc(s.name)} has no meters to collapse" title="No meters yet">${icon("chev")}</button>`}<button class="dev" data-act="source" data-id="${esc(s.id)}" aria-current="${v.screen === "source" && v.id === s.id}">
           ${icon("plug", "i di")}
           <span class="dtxt"><span class="dname">${esc(s.name)}</span>
           <span class="dsub">${s.meters.length ? plural(s.meters.length, "meter") : "No meters yet"} · ${esc(this._reading(s.entity_id))}</span></span>
-        </button>${meters.length ? `<button class="fold" ${fold(`d:${s.id}`, s.name)}>${icon("chev")}</button>` : ""}</div>
+        </button></div>
         ${showMeters ? `<ul class="mlist">${meters.map(m => {
           const st = this._state(m.entity_id);
           return `<li><button class="dev mtr" data-act="meter" data-id="${esc(m.id)}" aria-current="${meterOpen === m.id}">

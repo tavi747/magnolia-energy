@@ -334,8 +334,14 @@ test("rooms and devices fold in the sidebar without opening anything, and stay f
     assert.deepEqual(await names(), ["Fridge", "Washer"]);
     assert.equal(await title(), "Fridge");
     assert.equal(await $(page, '#railList .drow [data-act="fold"]').getAttribute("aria-expanded"), "false");
-    // Washer has no meters: nothing to fold.
-    assert.equal(await $(page, '#railList .drow').filter({ hasText:"Washer" }).locator('[data-act="fold"]').count(), 0);
+    // Every device shows its chevron on the left of its row; Washer has no meters, so its chevron is greyed out.
+    for (const row of await $(page, "#railList .drow").all()) {
+      const [fold, dev] = [await row.locator(".fold").boundingBox(), await row.locator(".dev").boundingBox()];
+      assert.ok(fold && fold.x + fold.width <= dev.x + 1);
+    }
+    const washerFold = $(page, '#railList .drow').filter({ hasText:"Washer" }).locator(".fold");
+    assert.equal(await washerFold.isDisabled(), true);
+    assert.equal(await washerFold.getAttribute("data-act"), null);
 
     // Folding a room hides its devices.
     await $(page, '#railList .sect').filter({ hasText:"Laundry" }).click();
