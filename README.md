@@ -4,7 +4,7 @@
 
 A Home Assistant custom integration for energy meters. Pick a device (or an energy sensor), then add meters to it that count its energy per day, per month from the day your bill starts, or per cycle of your choice. Each meter is a sensor of its own, with a page that shows the total so far, how far the cycle is, and a graph.
 
-<img src="docs/images/meter-page.png" alt="A monthly meter: the total this cycle, how far the cycle is, and the energy per day">
+<img src="docs/images/meter-page.png" alt="A monthly meter in the dark theme: the rooms, devices and meters in a tree on the left; the total this cycle, how far the cycle is, and a graph of the energy per day">
 
 ## Install
 
@@ -25,7 +25,7 @@ An energy sensor is any sensor with the energy device class or an energy unit (W
 
 <img src="docs/images/add-device-no-sensor.png" alt="Adding a water heater that has no energy sensor: pick the sensor of the circuit that powers it" width="600">
 
-The list in the panel groups the devices by area. The area is the device's area in Home Assistant (for an energy sensor alone, the sensor's area).
+The list in the panel groups the devices by area, with each device's meters under it. The area is the device's area in Home Assistant (for an energy sensor alone, the sensor's area). Select an area's name, or the arrow next to a device, to fold it; the panel remembers what you folded.
 
 ## Add a meter
 
@@ -48,7 +48,9 @@ You can change a meter later (name, entity ID, period): its total so far is kept
 - **Total this cycle**, and since when.
 - **How far the cycle is**: day *X* of *Y* (hours for a daily meter), and when it resets next.
 - **Average per day** (per hour for a daily meter), **on pace for** the cycle at the current rate, and the **last cycle**'s total.
-- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics. The part of the cycle still to come is shaded. **Show table** lists the same numbers.
+- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics. The part of the cycle still to come is shaded. Switch between **Graph** (a curve; hover a point for its value), **Bars** and **Table** (the same numbers as a list); the panel remembers your choice.
+
+<img src="docs/images/meter-bars.png" alt="A daily meter: the energy per hour so far today as bars, and when it resets next, at 00:00">
 
 ## In Home Assistant
 
