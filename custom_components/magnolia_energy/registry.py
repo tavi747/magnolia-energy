@@ -1,0 +1,144 @@
+"""Sources, meters and the devices and entities that show them.
+
+The hub entry's options hold the picked sources (a device with its energy
+sensor, or an energy sensor alone) and their meters. A source shows up as a
+device of this integration once it has a meter, with its meters as sensors.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from .const import CONF_METERS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
+
+
+def sources(entry: ConfigEntry) -> list[dict[str, Any]]:
+    return list(entry.options.get(CONF_SOURCES, []))
+
+
+def meters(entry: ConfigEntry) -> list[dict[str, Any]]:
+    return list(entry.options.get(CONF_METERS, []))
+
+
+def meter_unique_id(meter_id: str) -> str:
+    return f"meter_{meter_id}"
+
+
+def meter_entity_id(hass: HomeAssistant, meter_id: str) -> str | None:
+    return er.async_get(hass).async_get_entity_id("sensor", DOMAIN, meter_unique_id(meter_id))
+
+
+@callback
+def source_info(hass: HomeAssistant, source: dict[str, Any]) -> dict[str, Any]:
+    """The source's name and area, read live from the registries."""
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    entity_id = source.get("entity_id")
+    entity = ent_reg.async_get(entity_id) if entity_id else None
+    device = dev_reg.async_get(source["device_id"]) if source.get("device_id") else None
+    if device is None and entity is not None and entity.device_id:
+        entity_device = dev_reg.async_get(entity.device_id)
+    else:
+        entity_device = None
+
+    if device is not None:
+        name = device.name_by_user or device.name
+        area_id = device.area_id
+    else:
+        state = hass.states.get(entity_id) if entity_id else None
+        name = (
+            (entity and (entity.name or entity.original_name))
+            or (state and state.attributes.get("friendly_name"))
+            or entity_id
+        )
+        area_id = (entity and entity.area_id) or (entity_device and entity_device.area_id)
+    return {
+        "name": source.get("name") or name or entity_id or "Energy",
+        "area_id": area_id,
+        "device_missing": bool(source.get("device_id")) and device is None,
+    }
+
+
+@callback
+def async_apply(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    options: dict[str, Any],
+    object_ids: dict[str, str] | None = None,
+) -> None:
+    """Save new options and bring the devices and entities in line with them.
+
+    `object_ids` gives new meters their entity IDs (sensor.<object_id>).
+    """
+    hass.config_entries.async_update_entry(entry, options=options)
+    async_sync(hass, entry, object_ids)
+
+
+@callback
+def async_sync(
+    hass: HomeAssistant, entry: ConfigEntry, object_ids: dict[str, str] | None = None
+) -> None:
+    """Create or remove the devices and meter entities to match the options."""
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    all_meters = meters(entry)
+    with_meters = {meter["source_id"] for meter in all_meters}
+
+    device_ids: dict[str, str] = {}
+    for source in sources(entry):
+        if source["id"] not in with_meters:
+            continue
+        identifiers = {(DOMAIN, source["id"])}
+        is_new = dev_reg.async_get_device(identifiers=identifiers) is None
+        info = source_info(hass, source)
+        device = dev_reg.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers=identifiers,
+            name=info["name"],
+            manufacturer=MANUFACTURER,
+            model=MODEL,
+        )
+        # The area is set only when the device is first created, so a change
+        # made in Home Assistant is never overwritten.
+        if is_new and info["area_id"]:
+            device = dev_reg.async_update_device(device.id, area_id=info["area_id"]) or device
+        device_ids[source["id"]] = device.id
+
+    for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+        if not any(ident[0] == DOMAIN and ident[1] in device_ids for ident in device.identifiers):
+            dev_reg.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+
+    wanted: set[str] = set()
+    for meter in all_meters:
+        unique_id = meter_unique_id(meter["id"])
+        wanted.add(unique_id)
+        device_id = device_ids.get(meter["source_id"])
+        entity_id = ent_reg.async_get_entity_id("sensor", DOMAIN, unique_id)
+        if entity_id is None:
+            entity = ent_reg.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                unique_id,
+                suggested_object_id=(object_ids or {}).get(meter["id"]),
+                config_entry=entry,
+                device_id=device_id,
+                has_entity_name=True,
+                original_name=meter["name"],
+            )
+            # The entity ID is the user's choice: never a "_2" suffix added.
+            wanted_id = f"sensor.{object_ids[meter['id']]}" if meter["id"] in (object_ids or {}) else None
+            if wanted_id and entity.entity_id != wanted_id and ent_reg.async_get(wanted_id) is None:
+                ent_reg.async_update_entity(entity.entity_id, new_entity_id=wanted_id)
+        elif ent_reg.async_get(entity_id).device_id != device_id:
+            ent_reg.async_update_entity(entity_id, device_id=device_id)
+
+    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if entity.domain == "sensor" and entity.unique_id not in wanted:
+            ent_reg.async_remove(entity.entity_id)
+
+    async_dispatcher_send(hass, SIGNAL_SYNC)

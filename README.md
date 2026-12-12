@@ -1,1 +1,79 @@
-# magnolia-energy
+# Magnolia Energy
+
+A Home Assistant custom integration for energy meters. Pick a device (or an energy sensor), then add meters to it that count its energy per day, per month from the day your bill starts, or per cycle of your choice. Each meter is a sensor of its own, with a page that shows the total so far, how far the cycle is, and a graph.
+
+<img src="docs/images/meter-page.png" alt="A monthly meter: the total this cycle, how far the cycle is, and the energy per day">
+
+## Install
+
+1. Copy `custom_components/magnolia_energy` into your Home Assistant `config/custom_components` folder (or add this repository to HACS as a custom integration).
+2. Restart Home Assistant.
+3. **Settings → Devices & services → Add integration → Magnolia Energy.**
+
+**Energy meters** then shows in the sidebar (for administrators).
+
+## Add a device
+
+Select **Add device** and pick either of these:
+
+- **A device.** If it has one energy sensor, its meters count that sensor. If it has several, you pick one. If it has none, you pick any energy sensor in Home Assistant, for example the smart plug or circuit that powers it.
+- **An energy sensor** on its own, without a device.
+
+An energy sensor is any sensor with the energy device class or an energy unit (Wh, kWh, MWh, J, …) that counts up, like the ones the Energy dashboard uses.
+
+<img src="docs/images/add-device-no-sensor.png" alt="Adding a water heater that has no energy sensor: pick the sensor of the circuit that powers it" width="600">
+
+The list in the panel groups the devices by area. The area is the device's area in Home Assistant (for an energy sensor alone, the sensor's area).
+
+## Add a meter
+
+On a device's page, select **Add meter**:
+
+- **Name**, shown as "*device* *name*" in Home Assistant.
+- **Entity ID**: `sensor.` and the ID you choose. It follows the name until you type your own. An ID that another entity uses is refused.
+- **Resets**:
+  - **Daily**: at midnight.
+  - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too).
+  - **Custom**: every *N* days (1 to 366), counted from a date you pick.
+- **Count from the start of the current cycle** (on by default): the meter starts with the energy the sensor recorded since the cycle began, from Home Assistant's statistics. Turned off, the meter starts at 0.
+
+<img src="docs/images/meter-form.png" alt="The meter form: name, entity ID, reset period and day, and the current cycle" width="600">
+
+You can change a meter later (name, entity ID, period): its total so far is kept, and the next reset follows the new settings. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
+
+## The meter page
+
+- **Total this cycle**, and since when.
+- **How far the cycle is**: day *X* of *Y* (hours for a daily meter), and when it resets next.
+- **Average per day** (per hour for a daily meter), **on pace for** the cycle at the current rate, and the **last cycle**'s total.
+- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics. The part of the cycle still to come is shaded. **Show table** lists the same numbers.
+
+## In Home Assistant
+
+Each device with at least one meter shows up under **Magnolia Energy** as a device, with its meters as its sensors. The device starts in the area of the device or sensor it counts (change it in Home Assistant if you like). A device whose last meter is deleted is removed.
+
+Each meter is a `sensor` with the energy device class and the `total_increasing` state class, so it works in the Energy dashboard and in long-term statistics. Its attributes:
+
+| Attribute | Meaning |
+|---|---|
+| `source_entity` | The energy sensor it counts |
+| `period` | `daily`, `monthly` or `custom` |
+| `reset_day` | Monthly meters: the day of the month it resets |
+| `every_days`, `start_date` | Custom meters: the cycle length and the date it counts from |
+| `cycle_start`, `next_reset` | The current cycle |
+| `last_cycle` | The total of the cycle before |
+
+### How a meter counts
+
+Every increase of the energy sensor is added. If the sensor drops (it was reset, or replaced), its new reading is added in full, as Home Assistant's utility meter does. `unavailable` and `unknown` readings are skipped. Units are converted when the sensor's unit changes. The meter keeps its total across restarts. If a reset came due while Home Assistant was stopped, it happens at start.
+
+## Development
+
+```sh
+python -m pytest tests                                  # the cycle, meter and validation logic
+pip install pytest-homeassistant-custom-component
+python -m pytest -c tests_ha/pytest.ini tests_ha        # the integration in a real Home Assistant
+node --test "tests/frontend/*.test.mjs"                 # the panel (needs Playwright with Chromium)
+```
+
+Versioning and releases: see [CLAUDE.md](CLAUDE.md).
