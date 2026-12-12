@@ -88,7 +88,7 @@ async def test_device_meter_counts_and_resets(hass, hass_client, hass_admin_user
     dup = await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "D", "object_id": "fridge_monthly", "period": "daily"})
     assert dup.status == 400 and (await dup.json())["field"] == "object_id"
 
-    # Rename the entity and change the reset day: the total is kept.
+    # Rename the entity and change the reset day: without statistics, the total is kept.
     resp = await client.patch(f"/api/magnolia_energy/meters/{meter['id']}", json={"name": "Bill", "object_id": "fridge_bill", "period": "monthly", "reset_day": 13})
     assert resp.status == 200, await resp.text()
     await hass.async_block_till_done()
@@ -206,3 +206,60 @@ async def test_new_meter_counts_from_the_cycle_start(recorder_mock, hass, hass_c
     await hass.async_block_till_done()
     # 5 hours of 1 kWh (10:00-15:00), then 100.5 - 99 since the last hour.
     assert float(hass.states.get("sensor.fridge_today").state) == pytest.approx(6.5)
+
+
+async def test_moving_the_cycle_start_counts_the_new_cycle(recorder_mock, hass, hass_client, hass_admin_user, setup, freezer):
+    """A monthly meter made with reset day 1, then moved to the 24th, counts from the 24th.
+
+    Before, the total from the 1st was kept, so it fell short of the days the panel shows.
+    """
+    from homeassistant.components.recorder.statistics import async_import_statistics
+    from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
+
+    _entry, device, _ = setup
+    tz = dt_util.get_default_time_zone()
+    freezer.move_to(datetime(2026, 12, 12, 15, 10, tzinfo=tz))
+    # 2 kWh on Nov 26, 3 kWh on Dec 5, 4 kWh today; the sensor reads 100.5 now, 1.5 since the last hour.
+    rows = [
+        {"start": datetime(2026, 11, 20, 0, tzinfo=tz), "state": 90.0, "sum": 0.0},
+        {"start": datetime(2026, 11, 26, 10, tzinfo=tz), "state": 92.0, "sum": 2.0},
+        {"start": datetime(2026, 12, 5, 10, tzinfo=tz), "state": 95.0, "sum": 5.0},
+        {"start": datetime(2026, 12, 12, 14, tzinfo=tz), "state": 99.0, "sum": 9.0},
+    ]
+    async_import_statistics(
+        hass,
+        {"has_mean": False, "has_sum": True, "name": None, "source": "recorder", "statistic_id": "sensor.fridge_energy",
+         "unit_of_measurement": "kWh", "mean_type": 0, "unit_class": "energy"},
+        rows,
+    )
+    await async_wait_recording_done(hass)
+    hass.states.async_set("sensor.fridge_energy", "100.5", ENERGY)
+    client = await _client(hass, hass_client, hass_admin_user)
+    source = (await (await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})).json())["source"]
+    resp = await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "Bill", "object_id": "fridge_bill", "period": "monthly", "reset_day": 1})
+    meter = (await resp.json())["meter"]
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.fridge_bill").state) == pytest.approx(3 + 4 + 1.5)
+
+    resp = await client.patch(f"/api/magnolia_energy/meters/{meter['id']}", json={"period": "monthly", "reset_day": 24})
+    assert resp.status == 200, await resp.text()
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    await hass.async_block_till_done()
+    st = hass.states.get("sensor.fridge_bill")
+    assert st.attributes["cycle_start"].startswith("2026-11-24T00:00:00")
+    assert float(st.state) == pytest.approx(2 + 3 + 4 + 1.5)
+
+    # It counts on from there.
+    hass.states.async_set("sensor.fridge_energy", "101.0", ENERGY)
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.fridge_bill").state) == pytest.approx(11.0)
+
+    # A name change alone keeps the total.
+    resp = await client.patch(f"/api/magnolia_energy/meters/{meter['id']}", json={"name": "Hydro"})
+    await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.fridge_bill").state) == pytest.approx(11.0)

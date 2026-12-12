@@ -244,7 +244,12 @@ class MeterSensor(RestoreEntity, SensorEntity):
 
     @callback
     def apply(self, meter: dict[str, Any], source_entity: str) -> None:
-        """New settings: the total so far is kept, the reset follows the new period."""
+        """New settings: the reset follows the new period.
+
+        When the cycle now starts at another time, the total is counted again
+        from the recorder for the new cycle: the old total covered other days.
+        Otherwise, or without statistics, the total so far is kept.
+        """
         if meter == self._meter and source_entity == self._source_entity:
             return
         self._meter = meter
@@ -257,6 +262,23 @@ class MeterSensor(RestoreEntity, SensorEntity):
             self._acc.last = None
             self._baseline()
             self._follow_source()
+        old_start = self._cycle_start
         self._cycle_start, self._cycle_end = meter_bounds(dt_util.now(), meter)
         self._schedule_reset()
+        self.async_write_ha_state()
+        if self._cycle_start != old_start:
+            self.hass.async_create_task(self._async_recount(self._cycle_start))
+
+    async def _async_recount(self, start: datetime) -> None:
+        """Count the cycle's total again from the recorder, from `start` until now."""
+        before = self._acc.value
+        used = await async_energy_since(self.hass, self._source_entity, start)
+        if used is None or self._cycle_start != start:
+            return
+        unit = self._source_unit()
+        if self._acc.unit is None:
+            self._acc.unit = unit
+        # Readings that came in while the recorder was read are on top of `used`.
+        self._acc.value = convert(used, unit, self._acc.unit) + (self._acc.value - before)
+        _LOGGER.debug("%s counted again from %s: %s %s", self.entity_id, start, self._acc.value, self._acc.unit)
         self.async_write_ha_state()
