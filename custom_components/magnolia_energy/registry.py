@@ -15,7 +15,7 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
-from .model import clean_settings, default_object_id
+from .model import clean_settings, default_object_id, plan_default_ids
 
 
 def sources(entry: ConfigEntry) -> list[dict[str, Any]]:
@@ -98,6 +98,69 @@ def default_meter_object_id(
         source_info(hass, source)["name"],
         lambda object_id: entity_id_taken(hass, f"sensor.{object_id}", own),
     )
+
+
+@callback
+def plan_entity_id_reset(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
+    """The meters whose entity ID differs from their default, with old and new IDs.
+
+    All meters move together, so they can take each other's IDs.
+    """
+    by_id = {source["id"]: source for source in sources(entry)}
+    found: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+    for meter in meters(entry):
+        source = by_id.get(meter["source_id"])
+        entity_id = meter_entity_id(hass, meter["id"])
+        if source is not None and entity_id:
+            found.append((meter, source, entity_id))
+    own = {entity_id for _, _, entity_id in found}
+    items = []
+    names: dict[str, str] = {}
+    for meter, source, entity_id in found:
+        info = source_info(hass, source)
+        names[meter["id"]] = info["name"]
+        items.append((meter["id"], entity_id.removeprefix("sensor."), meter["period"], source_room(hass, source), info["name"]))
+    plan = plan_default_ids(
+        items,
+        lambda object_id: f"sensor.{object_id}" not in own and entity_id_taken(hass, f"sensor.{object_id}"),
+    )
+    return [
+        {
+            "meter_id": meter["id"],
+            "name": meter["name"],
+            "source_name": names[meter["id"]],
+            "old": entity_id,
+            "new": f"sensor.{plan[meter['id']]}",
+        }
+        for meter, _, entity_id in found
+        if f"sensor.{plan[meter['id']]}" != entity_id
+    ]
+
+
+@callback
+def async_reset_entity_ids(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[str, Any]]:
+    """Rename every meter whose entity ID differs from its default; returns the changes.
+
+    A rename waits until its new ID is free; meters that would swap IDs go
+    through a temporary ID first.
+    """
+    ent_reg = er.async_get(hass)
+    changes = plan_entity_id_reset(hass, entry)
+    pending = {change["meter_id"]: change["new"] for change in changes}
+    while pending:
+        moved = False
+        for meter_id, new in list(pending.items()):
+            if ent_reg.async_get(new) is None:
+                ent_reg.async_update_entity(meter_entity_id(hass, meter_id), new_entity_id=new)
+                del pending[meter_id]
+                moved = True
+        if not moved:
+            # A cycle: move one meter aside to free its ID.
+            meter_id = next(iter(pending))
+            ent_reg.async_update_entity(
+                meter_entity_id(hass, meter_id), new_entity_id=f"sensor.me_renaming_{meter_id}"
+            )
+    return changes
 
 
 @callback

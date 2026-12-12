@@ -88,13 +88,13 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
     };
     // Like the integration's default_meter_object_id: me_{type}_{room}_{device}, numbered when taken.
     const slug = v => String(v || "").normalize("NFKD").replace(/[^\x00-\x7f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-    const defaultOid = (src, period, own) => {
+    const defaultOid = (src, period, own, isTaken) => {
       const room = slug(db.areas.find(a => a.area_id === src.area_id)?.name);
       let dev = slug(src.name);
       if (room && dev.startsWith(room + "_")) dev = dev.slice(room.length + 1);
       if (room && dev === room) dev = "";
       const base = ["me", `energy_${period}`, room, dev].filter(Boolean).join("_");
-      const taken = id => `sensor.${id}` !== own && !!window.__hass.states[`sensor.${id}`];
+      const taken = id => isTaken ? isTaken(`sensor.${id}`) : `sensor.${id}` !== own && !!window.__hass.states[`sensor.${id}`];
       let id = base, k = 2;
       while (taken(id)) id = `${base}_${k++}`;
       return id;
@@ -120,6 +120,19 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         const q = new URLSearchParams(query), src = db.sources.find(s => s.id === q.get("source_id"));
         const own = q.get("meter_id") && src.meters.find(m => m.id === q.get("meter_id"))?.entity_id;
         return { object_id:defaultOid(src, q.get("period"), own) };
+      }
+      if (route === "reset_entity_ids") {
+        // Like the integration: the meters' own IDs are free for each other.
+        const all = db.sources.flatMap(src => src.meters.map(m => ({ src, m })));
+        const own = new Set(all.map(x => x.m.entity_id)), assigned = new Set();
+        const plan = all.map(({ src, m }) => {
+          const id = `sensor.${defaultOid(src, m.period, null, id => assigned.has(id) || (!own.has(id) && !!window.__hass.states[id]))}`;
+          assigned.add(id);
+          return { meter_id:m.id, name:m.name, source_name:src.name, old:m.entity_id, new:id, m };
+        });
+        const changes = plan.filter(c => c.old !== c.new);
+        if (method === "POST") { for (const c of changes) { delete window.__hass.states[c.old]; c.m.entity_id = c.new; } publish(); }
+        return { changes:changes.map(({ m, ...c }) => c) };
       }
       if (method === "PATCH" && route === "settings") {
         if ("reading_day" in body && body.reading_day != null && !(body.reading_day >= 1 && body.reading_day <= 28)) return fail(400, "bad", "reading_day");
