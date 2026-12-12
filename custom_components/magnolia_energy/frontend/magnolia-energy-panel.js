@@ -383,8 +383,10 @@ class MagnoliaEnergyPanel extends HTMLElement {
     return this._num(st.state, st.attributes.unit_of_measurement);
   }
   _date(d, opts) { return new Intl.DateTimeFormat(this._lang, { timeZone:this._tz, ...opts }).format(d); }
+  // Clock time in 24-hour form, such as 00:00 (h23 so midnight never shows as 24:00).
+  _time(d) { return this._date(d, { hour:"2-digit", minute:"2-digit", hourCycle:"h23" }); }
   _periodText(m) {
-    if (m.period === "daily") return "Daily, resets at midnight";
+    if (m.period === "daily") return "Daily, resets at 00:00";
     if (m.period === "monthly") return `Monthly, resets on the ${ordinal(m.reset_day)}`;
     const from = new Intl.DateTimeFormat(this._lang, { day:"numeric", month:"short", year:"numeric", timeZone:"UTC" })
       .format(new Date(`${m.start_date}T12:00:00Z`));
@@ -766,14 +768,14 @@ class MagnoliaEnergyPanel extends HTMLElement {
           </div>${err("period")}</div>
         ${f.period === "monthly" ? `<div class="field"><label class="fl" for="f-day">Day of the month it resets</label>
           <select id="f-day" class="in" ${inv("reset_day")} style="max-width:220px">${days.map(d => `<option value="${d}" ${d === Number(f.reset_day) ? "selected" : ""}>${ordinal(d)}</option>`).join("")}</select>
-          ${err("reset_day")}<p class="hint">At midnight. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
+          ${err("reset_day")}<p class="hint">At 00:00. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
         ${f.period === "custom" ? `<div class="grid2">
           <div class="field"><label class="fl" for="f-days">Every (days)</label>
             <input id="f-days" class="in" type="number" inputmode="numeric" min="1" max="366" step="1" value="${esc(f.every_days)}" ${inv("every_days")}>${err("every_days")}</div>
           <div class="field"><label class="fl" for="f-start">Counting from</label>
             <input id="f-start" class="in" type="date" value="${esc(f.start_date)}" ${inv("start_date")}>${err("start_date")}</div>
         </div>` : ""}
-        ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at midnight.</p>` : ""}
+        ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at 00:00.</p>` : ""}
         <div id="preview" class="info" aria-live="polite" style="margin-bottom:${f.meterId ? 0 : 18}px">${this._previewText()}</div>
         ${f.meterId ? "" : `<label class="cb"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
           <span><b>Count from the start of the current cycle</b><span class="hint" style="display:block;margin:2px 0 0">Adds what the energy sensor recorded since then. Off: the meter starts at 0 now.</span></span></label>`}
@@ -812,7 +814,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const d = t => this._date(new Date(t), { weekday:"short", day:"numeric", month:"short" });
     const lastDay = end - DAY / 2;
     const one = this.S.form.period === "daily" || end - start <= DAY * 1.1;
-    return `${icon("info")}<div>Current cycle: <b>${one ? d(start) : `${d(start)} – ${d(lastDay)}`}</b>. Next reset: <b>${esc(this._date(new Date(end), { weekday:"short", day:"numeric", month:"short", year:"numeric" }))}</b> at midnight.</div>`;
+    return `${icon("info")}<div>Current cycle: <b>${one ? d(start) : `${d(start)} – ${d(lastDay)}`}</b>. Next reset: <b>${esc(this._date(new Date(end), { weekday:"short", day:"numeric", month:"short", year:"numeric" }))}</b> at ${esc(this._time(new Date(end)))}.</div>`;
   }
 
   async _preview() {
@@ -889,8 +891,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }
     const left = c.end - c.now;
     const inTxt = left < DAY ? `in ${plural(Math.max(1, Math.round(left / HOUR)), "hour")}` : `in ${plural(Math.ceil(left / DAY), "day")}`;
-    const resets = `<span>Resets <b>${esc(this._date(new Date(c.end), { weekday:"short", day:"numeric", month:"short" }))}</b> at midnight · ${inTxt}</span>`;
-    const since = daily ? "Since midnight" : `Since ${this._date(new Date(c.start), { weekday:"long", day:"numeric", month:"long" })}`;
+    const resets = `<span>Resets <b>${esc(this._date(new Date(c.end), { weekday:"short", day:"numeric", month:"short" }))}</b> at ${esc(this._time(new Date(c.end)))} · ${inTxt}</span>`;
+    const since = daily ? `Since ${this._time(new Date(c.start))}` : `Since ${this._date(new Date(c.start), { weekday:"long", day:"numeric", month:"long" })}`;
     const elapsed = (c.now - c.start) / (daily ? HOUR : DAY);
     const avg = Number.isFinite(value) && elapsed >= 1 ? value / elapsed : null;
     const pace = Number.isFinite(value) && c.frac >= 0.05 ? value / c.frac : null;

@@ -230,7 +230,7 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     assert.equal(await $(page, ".dtitle h2").innerText(), "This month");
     assert.match(await $(page, ".big").innerText(), /12\.34\s*kWh/);
     assert.match(await $(page, ".pline").innerText(), /Day \d+ of (28|29|30|31) · \d+% of the cycle/);
-    assert.match(await $(page, ".pline").innerText(), /Resets .* at midnight · in \d+ days?/);
+    assert.match(await $(page, ".pline").innerText(), /Resets .* at 00:00 · in \d+ days?/);
     assert.match(await $(page, ".tiles").innerText(), /Last cycle\s*40\.50\s*kWh/i);
     await page.waitForTimeout(150);
     const ws = (await page.evaluate(() => window.__calls)).find(c => c.ws);
