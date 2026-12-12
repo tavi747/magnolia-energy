@@ -286,3 +286,45 @@ async def test_moving_the_cycle_start_counts_the_new_cycle(recorder_mock, hass, 
     await async_wait_recording_done(hass)
     await hass.async_block_till_done()
     assert float(hass.states.get("sensor.fridge_bill").state) == pytest.approx(11.0)
+
+
+async def test_default_entity_ids(hass, hass_client, hass_admin_user, setup):
+    """sensor.me_{type}_{room}_{device}: numbered when taken, the meter's own ID not counted."""
+    entry, device, kitchen = setup
+    client = await _client(hass, hass_client, hass_admin_user)
+    resp = await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})
+    source = (await resp.json())["source"]
+
+    async def default(period, meter_id=None):
+        query = {"source_id": source["id"], "period": period, **({"meter_id": meter_id} if meter_id else {})}
+        resp = await client.get("/api/magnolia_energy/default_object_id", params=query)
+        assert resp.status == 200, await resp.text()
+        return (await resp.json())["object_id"]
+
+    assert await default("daily") == "me_energy_daily_kitchen_fridge_plug"
+    assert await default("monthly") == "me_energy_monthly_kitchen_fridge_plug"
+    assert await default("custom") == "me_energy_custom_kitchen_fridge_plug"
+    bad = await client.get("/api/magnolia_energy/default_object_id", params={"source_id": source["id"], "period": "weekly"})
+    assert bad.status == 400
+
+    # A new meter without an entity ID gets the default one.
+    resp = await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "Today", "period": "daily", "backfill": False})
+    assert resp.status == 200, await resp.text()
+    meter = (await resp.json())["meter"]
+    assert meter["entity_id"] == "sensor.me_energy_daily_kitchen_fridge_plug"
+    await hass.async_block_till_done()
+
+    # Taken by another meter: numbered. Its own ID is free for the meter itself.
+    assert await default("daily") == "me_energy_daily_kitchen_fridge_plug_2"
+    assert await default("daily", meter["id"]) == "me_energy_daily_kitchen_fridge_plug"
+
+    # The room follows our device's area once it has one.
+    garage = ar.async_get(hass).async_create("Garage")
+    ours = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])})
+    dr.async_get(hass).async_update_device(ours.id, area_id=garage.id)
+    assert await default("monthly") == "me_energy_monthly_garage_fridge_plug"
+
+    # Without an area, the room is left out.
+    dr.async_get(hass).async_update_device(ours.id, area_id=None)
+    dr.async_get(hass).async_update_device(device.id, area_id=None)
+    assert await default("monthly") == "me_energy_monthly_fridge_plug"

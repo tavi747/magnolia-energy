@@ -5,9 +5,11 @@ Kept free of Home Assistant imports so the logic is easy to test.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 import re
 from typing import Any
+import unicodedata
 
 from .const import (
     MAX_CUSTOM_DAYS,
@@ -16,6 +18,7 @@ from .const import (
     MIN_CUSTOM_DAYS,
     MIN_RESET_DAY,
     PERIOD_CUSTOM,
+    PERIOD_DAILY,
     PERIOD_MONTHLY,
     PERIODS,
 )
@@ -73,6 +76,57 @@ def clean_object_id(value: Any) -> str:
             "object_id",
             "Use lowercase letters, digits and single underscores, not at the start or end.",
         )
+    return object_id
+
+
+# Default entity IDs: sensor.me_{type}_{room}_{device}, "me" for Magnolia Energy.
+DEFAULT_ID_PREFIX = "me"
+DEFAULT_ID_TYPES: dict[str, str] = {
+    PERIOD_DAILY: "energy_daily",
+    PERIOD_MONTHLY: "energy_monthly",
+    PERIOD_CUSTOM: "energy_custom",
+}
+
+
+def slugify(value: Any) -> str:
+    """Lowercase letters and digits joined by single underscores ("Café Nord" -> "cafe_nord")."""
+    text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _without_room(device: str, room: str) -> str:
+    """The device's slug without the room's name at its start or end.
+
+    Home Assistant device names often carry the room ("Bedroom North AC"), and
+    the room is already in the ID.
+    """
+    if not room or device == room:
+        return device
+    if device.startswith(room + "_"):
+        return device[len(room) + 1:]
+    if device.endswith("_" + room):
+        return device[: -len(room) - 1]
+    return device
+
+
+def default_object_id(
+    period: str, room: str | None, device: str | None, taken: Callable[[str], bool] = lambda _: False
+) -> str:
+    """The default object ID of a meter: me_{type}_{room}_{device}.
+
+    Parts are joined by underscores; an empty room or device is left out, and a
+    device named like its room is given once. When the ID is taken, the first
+    free one of _2, _3, ... is added.
+    """
+    room_slug = slugify(room)
+    device_slug = _without_room(slugify(device), room_slug)
+    if device_slug == room_slug:
+        device_slug = ""
+    parts = [DEFAULT_ID_PREFIX, DEFAULT_ID_TYPES.get(period, DEFAULT_ID_TYPES[PERIOD_MONTHLY]), room_slug, device_slug]
+    base = "_".join(part for part in parts if part)
+    object_id, number = base, 2
+    while taken(object_id):
+        object_id, number = f"{base}_{number}", number + 1
     return object_id
 
 

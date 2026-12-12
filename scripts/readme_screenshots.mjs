@@ -16,8 +16,8 @@ await mkdir(OUT, { recursive:true });
 const change = (i, step) => step < 86400000
   ? +(0.04 + 0.05 * Math.max(0, Math.sin((i % 24 - 6) / 24 * 2 * Math.PI)) + 0.015 * ((i * 7) % 5)).toFixed(3)
   : +(1.25 + 0.35 * Math.sin(i * 0.9) + 0.2 * Math.cos(i * 2.3) + 0.12 * ((i * 5) % 3)).toFixed(2);
-const values = { "sensor.fridge_this_month":"38.62", "sensor.fridge_today":"0.86", "sensor.washer_fortnight":"9.41" };
-const lastCycles = { "sensor.fridge_today":1.74, "sensor.fridge_this_month":40.5, "sensor.washer_fortnight":11.2 };
+const values = { "sensor.me_energy_monthly_kitchen_fridge":"38.62", "sensor.me_energy_daily_kitchen_fridge":"0.86", "sensor.me_energy_custom_laundry_washer":"9.41" };
+const lastCycles = { "sensor.me_energy_daily_kitchen_fridge":1.74, "sensor.me_energy_monthly_kitchen_fridge":40.5, "sensor.me_energy_custom_laundry_washer":11.2 };
 const panel = (opts = {}) => open({ dark:true, scale:2, width:1100, height:900, values, lastCycles, change, ...opts });
 
 const settle = page => page.waitForTimeout(400);
@@ -85,8 +85,8 @@ const SHOTS = [
     await $(page, '.dact [data-act="add-meter"]').click();
     await $(page, "#f-name").fill("This month");
     await $(page, "#f-day").selectOption("15");
-    await $(page, "#f-oid").fill("fridge_bill");
-    await $(page, "#f-oid").blur();
+    // The default entity ID, with its reset and copy buttons.
+    await $(page, "#f-name").blur();
     await save(page, "meter-form");
     return page;
   }],

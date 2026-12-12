@@ -18,16 +18,27 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import API_BASE, CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN
+from .const import API_BASE, CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, PERIODS
 from .cycle import meter_bounds
 from .meter import ENERGY_UNITS
 from .model import FieldError, clean_name, clean_object_id, clean_period, clean_settings
-from .registry import async_apply, meter_entity_id, meters, settings, source_info, sources
+from .registry import (
+    async_apply,
+    default_meter_object_id,
+    entity_id_taken,
+    meter_entity_id,
+    meters,
+    settings,
+    source_info,
+    sources,
+)
 
 
 @callback
 def async_register_api(hass: HomeAssistant) -> None:
-    for view in (StateView, SourcesView, SourceView, MetersView, MeterView, CycleView, SettingsView):
+    for view in (
+        StateView, SourcesView, SourceView, MetersView, MeterView, DefaultObjectIdView, CycleView, SettingsView
+    ):
         hass.http.register_view(view())
 
 
@@ -241,7 +252,7 @@ class SourceView(_View):
 
 def _check_free(hass: HomeAssistant, object_id: str, own: str | None = None) -> str:
     entity_id = f"sensor.{object_id}"
-    if entity_id != own and (er.async_get(hass).async_get(entity_id) or hass.states.get(entity_id)):
+    if entity_id_taken(hass, entity_id, own):
         raise FieldError("object_id", f"{entity_id} is already used by another entity.")
     return entity_id
 
@@ -257,7 +268,8 @@ class MetersView(_View):
         hass, entry = checked
         body = await self._body(request)
         source_id = body.get("source_id")
-        if not any(s["id"] == source_id for s in sources(entry)):
+        source = next((s for s in sources(entry) if s["id"] == source_id), None)
+        if source is None:
             return _error(HTTPStatus.NOT_FOUND, "This device is no longer added.")
         try:
             meter = {
@@ -266,8 +278,12 @@ class MetersView(_View):
                 "name": clean_name(body.get("name")),
                 **clean_period(body, dt_util.now().date()),
             }
-            object_id = clean_object_id(body.get("object_id"))
-            _check_free(hass, object_id)
+            # Without an entity ID, the meter gets the default one.
+            if body.get("object_id") in (None, ""):
+                object_id = default_meter_object_id(hass, source, meter["period"])
+            else:
+                object_id = clean_object_id(body.get("object_id"))
+                _check_free(hass, object_id)
         except FieldError as err:
             return _error(HTTPStatus.BAD_REQUEST, err.message, err.field)
         if body.get("backfill", True):
@@ -324,6 +340,31 @@ class MeterView(_View):
             hass, entry, {**entry.options, CONF_METERS: [m for m in meters(entry) if m["id"] != meter_id]}
         )
         return self.json({})
+
+
+class DefaultObjectIdView(_View):
+    """The default entity ID of a meter: sensor.me_{type}_{room}_{device}.
+
+    Query: source_id and period; meter_id for a meter that exists, whose own
+    entity ID does not count as taken. A taken ID gets a number (_2, _3, ...).
+    """
+
+    url = f"{API_BASE}/default_object_id"
+    name = f"api:{DOMAIN}:default_object_id"
+
+    async def get(self, request: web.Request) -> web.Response:
+        checked = self._check(request)
+        if isinstance(checked, web.Response):
+            return checked
+        hass, entry = checked
+        query = request.query
+        source = next((s for s in sources(entry) if s["id"] == query.get("source_id")), None)
+        if source is None:
+            return _error(HTTPStatus.NOT_FOUND, "This device is no longer added.")
+        if query.get("period") not in PERIODS:
+            return _error(HTTPStatus.BAD_REQUEST, "Choose daily, monthly or custom.", "period")
+        own = meter_entity_id(hass, query["meter_id"]) if query.get("meter_id") else None
+        return self.json({"object_id": default_meter_object_id(hass, source, query["period"], own)})
 
 
 class CycleView(_View):

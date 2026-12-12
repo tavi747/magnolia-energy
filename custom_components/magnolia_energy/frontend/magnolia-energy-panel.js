@@ -61,12 +61,18 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .err{font-size:13px;color:var(--me-danger);font-weight:600;margin:6px 0 0}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
 @media (max-width:520px){.grid2{grid-template-columns:1fr}}
-.eid{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:12px;background:var(--me-field);overflow:hidden}
-.eid:focus-within{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.eid{display:flex;align-items:center;gap:2px;min-height:48px;padding:1px 4px 1px 0;border:1px dashed var(--line);border-radius:12px;background:var(--me-field)}
+.eid:hover{border-color:var(--accent)}
+.eid:focus-within:has(input:focus){border-style:solid;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .eid[aria-invalid="true"]{border-color:var(--me-danger)}
-.eid span{display:flex;align-items:center;padding:0 0 0 14px;color:var(--text2);font-family:var(--mono);font-size:15px}
-.eid input{flex:1;min-width:0;border:0;background:transparent;min-height:46px;padding:10px 14px 10px 1px;font-family:var(--mono);font-size:15px}
+.eid.copied{border-style:solid;border-color:var(--accent)}
+.eid .pre{flex:none;display:flex;align-items:center;padding:0 0 0 14px;color:var(--text2);font-family:var(--mono);font-size:15px;cursor:text}
+.eid input{flex:1;min-width:0;border:0;background:transparent;min-height:44px;padding:8px 12px 8px 1px;font-family:var(--mono);font-size:15px}
 .eid input:focus-visible{outline:none}
+.eid .iconbtn{flex:none;display:inline-grid;place-items:center;width:44px;height:44px;border:0;border-radius:12px;background:transparent;color:var(--accent)}
+.eid .iconbtn:hover{background:var(--me-soft)}
+.eid .iconbtn:disabled{opacity:.4;cursor:default}
+.eid .iconbtn svg{width:18px;height:18px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;max-width:100%}
 .seg button{min-height:44px;padding:0 18px;border:0;background:var(--surface);color:var(--text2);font-weight:600;font-size:14.5px}
 .seg button+button{border-left:1px solid var(--line)}
@@ -242,13 +248,18 @@ const ICON = {
   cog: "M12 15.5A3.5 3.5 0 018.5 12 3.5 3.5 0 0112 8.5a3.5 3.5 0 013.5 3.5 3.5 3.5 0 01-3.5 3.5m7.43-2.53c.04-.32.07-.64.07-.97 0-.33-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1c-.52-.39-1.06-.73-1.69-.98l-.37-2.65A.506.506 0 0014 2h-4c-.25 0-.46.18-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64L4.57 11c-.04.34-.07.67-.07 1 0 .33.03.65.07.97l-2.11 1.66c-.19.15-.25.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.66z",
   close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 };
+// Line icons of the entity ID field's buttons, drawn like Magnolia Proxy's.
+const LINE_ICON = {
+  revert: '<path d="M4.5 12a8 8 0 1 1 2.6 5.9"/><path d="M1.5 9.5l3 3.2 3.2-3"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+};
+const lineIcon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LINE_ICON[name]}</svg>`;
 const icon = (name, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 // An entity ID in monospace with a button that copies it.
 const entityId = id => id ? `<span class="mono">${esc(id)}</span><button class="copy" data-act="copy" data-id="${esc(id)}" aria-label="Copy entity ID" title="Copy entity ID">${icon("copy")}</button>` : "";
 const errMsg = e => (e && e.body && e.body.message) || (e && e.message) || "Something went wrong.";
-const slug = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
-  .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 const OBJECT_ID_RE = /^(?!_)(?!.*__)[a-z0-9_]+(?<!_)$/;
 const PERIOD_LABEL = { daily:"Daily", monthly:"Monthly", custom:"Custom" };
 const MAX_RESET_DAY = 28;
@@ -841,6 +852,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       sourceId, meterId,
       name: m?.name || "",
       objectId: m?.entity_id ? m.entity_id.replace(/^sensor\./, "") : "",
+      // A new meter's entity ID is the default one until the user types one.
       objectTouched: !!m,
       period: m?.period || "monthly",
       // A new meter resets on the provider's meter reading day; none until it is set.
@@ -852,6 +864,28 @@ class MagnoliaEnergyPanel extends HTMLElement {
     };
     this._render();
     this._preview();
+    if (!m) this._defaultOid(false);
+  }
+
+  // Asks for the default entity ID (sensor.me_{type}_{room}_{device}, numbered if
+  // taken) and puts it in the field. `reset`: the user asked for it with the button.
+  async _defaultOid(reset) {
+    const f = this.S.form;
+    if (!f) return;
+    const token = f.oidToken = (f.oidToken || 0) + 1;
+    const q = new URLSearchParams({ source_id:f.sourceId, period:f.period });
+    if (f.meterId) q.set("meter_id", f.meterId);
+    let res;
+    try { res = await this._api("GET", `magnolia_energy/default_object_id?${q}`); }
+    catch (e) { if (reset && this.S.form === f) { this.S.error = errMsg(e); this._renderDetail(); } return; }
+    // The form was closed, asked again, or typed in while the request ran.
+    if (this.S.form !== f || f.oidToken !== token || (!reset && f.objectTouched)) return;
+    f.objectId = res.object_id;
+    f.objectTouched = reset;
+    delete f.errors.object_id;
+    const input = this.shadowRoot.getElementById("f-oid");
+    if (input) input.value = f.objectId;
+    this._refreshOid();
   }
 
   _formPage() {
@@ -870,7 +904,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <input id="f-name" class="in" value="${esc(f.name)}" placeholder="For example: This month" maxlength="100" autocomplete="off" ${inv("name")} ${f.meterId ? "" : "autofocus"}>
           ${err("name")}<p class="hint" id="nameHint">Shown as “${esc(s.name)} ${esc(f.name || "…")}” in Home Assistant.</p></div>
         <div class="field"><label class="fl" for="f-oid">Entity ID</label>
-          <div class="eid" ${f.errors.object_id || this._checkOid(f.objectId) ? 'aria-invalid="true"' : ""}><span>sensor.</span><input id="f-oid" value="${esc(f.objectId)}" placeholder="kitchen_fridge_this_month" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="e-object_id"></div>
+          <div class="eid" ${f.errors.object_id || this._checkOid(f.objectId) ? 'aria-invalid="true"' : ""}><label class="pre" for="f-oid">sensor.</label><input id="f-oid" value="${esc(f.objectId)}" placeholder="me_energy_monthly_kitchen_fridge" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="e-object_id">
+            <button class="iconbtn" data-act="oid-default" title="Reset to the default entity ID" aria-label="Reset to the default entity ID">${lineIcon("revert")}</button>
+            <button class="iconbtn" data-act="oid-copy" title="Copy entity ID" aria-label="Copy entity ID">${lineIcon("copy")}</button></div>
           <div id="oidErr">${this._oidErr()}</div></div>
         <div class="field"><span class="fl" id="pl">Resets</span>
           <div class="seg" role="group" aria-labelledby="pl">
@@ -905,8 +941,13 @@ class MagnoliaEnergyPanel extends HTMLElement {
   _oidErr() {
     const f = this.S.form;
     const msg = f.errors.object_id || this._checkOid(f.objectId);
-    return msg ? `<p class="err" id="e-object_id">${esc(msg)}</p>`
-      : `<p class="hint" id="e-object_id">The meter's entity: <span class="mono">sensor.${esc(f.objectId || "…")}</span></p>`;
+    if (msg) return `<p class="err" id="e-object_id">${esc(msg)}</p>`;
+    const own = f.meterId ? this._meter(f.meterId)?.meter.entity_id : null;
+    if (own && f.objectId && `sensor.${f.objectId}` !== own) {
+      return `<p class="hint" id="e-object_id">Saving renames <span class="mono">${esc(own)}</span>. Its history moves with it; update dashboards and automations that use the old ID.</p>`;
+    }
+    if (!f.meterId && !f.objectId) return `<p class="hint" id="e-object_id">Left empty, the meter gets the default entity ID.</p>`;
+    return `<p class="hint" id="e-object_id">The meter's entity: <span class="mono">sensor.${esc(f.objectId || "…")}</span></p>`;
   }
 
   _checkOid(oid) {
@@ -959,7 +1000,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (!f || f.saving) return;
     f.errors = {};
     if (!f.name.trim()) f.errors.name = "Enter a name.";
-    if (!f.objectId) f.errors.object_id = "Enter an entity ID.";
+    if (!f.objectId) { if (f.meterId) f.errors.object_id = "Enter an entity ID."; }
     else if (this._checkOid(f.objectId)) f.errors.object_id = this._checkOid(f.objectId);
     if (f.period === "monthly" && !f.reset_day) f.errors.reset_day = "Choose the day of the month it resets.";
     if (f.period === "custom") {
@@ -973,7 +1014,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
       this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", reset_day:"f-day", every_days:"f-days", start_date:"f-start" }[first])?.focus();
       return;
     }
-    const body = { name:f.name.trim(), object_id:f.objectId, period:f.period };
+    const body = { name:f.name.trim(), period:f.period };
+    if (f.objectId) body.object_id = f.objectId;
     if (f.period === "monthly") body.reset_day = Number(f.reset_day);
     if (f.period === "custom") { body.every_days = Number(f.every_days); body.start_date = f.start_date; }
     f.saving = true; this._renderDetail();
@@ -1272,6 +1314,23 @@ class MagnoliaEnergyPanel extends HTMLElement {
     btn._t = setTimeout(() => { btn.classList.remove("done"); btn.innerHTML = icon("copy"); }, 1500);
   }
 
+  // Copies from an icon button: a check mark for a moment, and the field's border, as in Magnolia Proxy.
+  async _copyIcon(btn, text) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (_) {}
+      ta.remove();
+    }
+    if (!btn.isConnected || !ok) return;
+    const box = btn.closest(".eid");
+    clearTimeout(btn._t);
+    btn.innerHTML = lineIcon("check"); btn.setAttribute("aria-label", "Copied"); box?.classList.add("copied");
+    btn._t = setTimeout(() => { btn.innerHTML = lineIcon("copy"); btn.setAttribute("aria-label", "Copy entity ID"); box?.classList.remove("copied"); }, 1500);
+  }
+
   _onClick(e) {
     const el = e.target.closest("[data-act]");
     if (!el || el.disabled) return;
@@ -1327,7 +1386,17 @@ class MagnoliaEnergyPanel extends HTMLElement {
       case "remove-source": this._removeSource(); break;
       case "add-meter": this._openForm(S.view.id); break;
       case "edit-meter": { const f = this._meter(id); if (f) this._openForm(f.source.id, id); break; }
-      case "period": S.form.period = el.dataset.period; S.form.errors = {}; S.form.preview = null; this._renderDetail(); this._preview(); break;
+      case "period":
+        S.form.period = el.dataset.period; S.form.errors = {}; S.form.preview = null; this._renderDetail(); this._preview();
+        if (!S.form.meterId && !S.form.objectTouched) this._defaultOid(false);
+        break;
+      case "oid-default": this._defaultOid(true); break;
+      case "oid-copy": {
+        const input = this.shadowRoot.getElementById("f-oid");
+        const value = (input?.value || "").trim();
+        if (value) this._copyIcon(el, `sensor.${value.replace(/^sensor\./, "")}`);
+        break;
+      }
       case "cancel-form": { const f = S.form; this._go(f.meterId ? { screen:"meter", id:f.meterId } : { screen:"source", id:f.sourceId }); break; }
       case "save-meter": this._saveMeter(); break;
       case "ask-delete-meter": S.confirm = "meter"; this._renderDetail(); break;
@@ -1361,12 +1430,6 @@ class MagnoliaEnergyPanel extends HTMLElement {
         f.name = t.value; delete f.errors.name;
         t.removeAttribute("aria-invalid"); root.getElementById("e-name")?.remove();
         root.getElementById("nameHint").textContent = `Shown as “${s?.name || ""} ${f.name || "…"}” in Home Assistant.`;
-        // The entity ID follows the name until the user types one.
-        if (!f.objectTouched) {
-          f.objectId = [slug(s?.name), slug(f.name)].filter(Boolean).join("_");
-          root.getElementById("f-oid").value = f.objectId;
-          this._refreshOid();
-        }
         break;
       }
       case "f-oid": {
