@@ -29,7 +29,7 @@ const STATES = {
   "sensor.taken": { entity_id:"sensor.taken", state:"1", attributes:{} },
 };
 const STATE = {
-  sources: [], time_zone:"America/Toronto",
+  sources: [], time_zone:"America/Toronto", settings:{ accent_color:null, reading_day:null },
   areas: [{ area_id:"kitchen", name:"Kitchen" }, { area_id:"laundry", name:"Laundry" }, { area_id:"basement", name:"Basement" }],
   devices: [
     { id:"d-fridge", name:"Fridge", area_id:"kitchen", model:"Plug", energy:["sensor.fridge_energy"] },
@@ -49,7 +49,7 @@ const STATE = {
 // dark: Home Assistant's dark theme. values: meter entity ID -> its state (default 12.34);
 // lastCycles: meter entity ID -> its last cycle (default 40.5).
 // change: (row index, step in ms) -> the energy in that row of the recorded statistics.
-export async function open({ narrow = false, width = 1100, height = 900, scale, dark = false, values = {}, lastCycles = {}, change } = {}) {
+export async function open({ settings, narrow = false, width = 1100, height = 900, scale, dark = false, values = {}, lastCycles = {}, change } = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport:{ width, height }, deviceScaleFactor: scale ?? (SHOTS ? 2 : 1), timezoneId:"America/Toronto",
     colorScheme: dark ? "dark" : "light" });
@@ -58,10 +58,11 @@ export async function open({ narrow = false, width = 1100, height = 900, scale, 
   const theme = dark ? Object.entries(DARK_THEME).map(([k, v]) => `${k}:${v}`).join(";") : "";
   await page.setContent(`<!DOCTYPE html><html style="${theme}"><body style='margin:0'></body></html>`);
   await page.addScriptTag({ content:PANEL });
-  await page.evaluate(({ states, state, narrow, height, dark, values, lastCycles, change }) => {
+  await page.evaluate(({ settings, states, state, narrow, height, dark, values, lastCycles, change }) => {
     const changeAt = change ? new Function(`return (${change})`)() : i => 1 + (i % 4) * 0.5;
     // A fake backend that behaves like the integration's API.
     const db = JSON.parse(JSON.stringify(state));
+    if (settings) Object.assign(db.settings, settings);
     window.__calls = [];
     let n = 0;
     const fail = (status, message, field) => Promise.reject({ status_code:status, body:{ message, field } });
@@ -101,6 +102,11 @@ export async function open({ narrow = false, width = 1100, height = 900, scale, 
           return { start:s.toISOString(), end:e.toISOString() };
         }
         return { start:"2026-12-01T00:00:00-05:00", end:"2027-01-01T00:00:00-05:00" };
+      }
+      if (method === "PATCH" && route === "settings") {
+        if ("reading_day" in body && body.reading_day != null && !(body.reading_day >= 1 && body.reading_day <= 28)) return fail(400, "bad", "reading_day");
+        Object.assign(db.settings, body);
+        return { settings:{ ...db.settings } };
       }
       if (method === "POST" && route === "sources") {
         const dev = db.devices.find(d => d.id === body.device_id);
@@ -144,7 +150,7 @@ export async function open({ narrow = false, width = 1100, height = 900, scale, 
     document.body.appendChild(el);
     el.narrow = narrow;
     el.hass = window.__hass;
-  }, { states:STATES, state:STATE, narrow, height, dark, values, lastCycles, change:change?.toString() });
+  }, { settings, states:STATES, state:STATE, narrow, height, dark, values, lastCycles, change:change?.toString() });
   await page.waitForTimeout(100);
   return { browser, page, errors };
 }

@@ -18,16 +18,16 @@ from homeassistant.helpers import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import API_BASE, CONF_METERS, CONF_SOURCES, DOMAIN
+from .const import API_BASE, CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN
 from .cycle import meter_bounds
 from .meter import ENERGY_UNITS
-from .model import FieldError, clean_name, clean_object_id, clean_period
-from .registry import async_apply, meter_entity_id, meters, source_info, sources
+from .model import FieldError, clean_name, clean_object_id, clean_period, clean_settings
+from .registry import async_apply, meter_entity_id, meters, settings, source_info, sources
 
 
 @callback
 def async_register_api(hass: HomeAssistant) -> None:
-    for view in (StateView, SourcesView, SourceView, MetersView, MeterView, CycleView):
+    for view in (StateView, SourcesView, SourceView, MetersView, MeterView, CycleView, SettingsView):
         hass.http.register_view(view())
 
 
@@ -150,6 +150,7 @@ class StateView(_View):
                 "energy_entities": sorted(energy.values(), key=lambda e: e["name"].casefold()),
                 "areas": areas,
                 "time_zone": hass.config.time_zone,
+                "settings": settings(entry),
             }
         )
 
@@ -342,3 +343,23 @@ class CycleView(_View):
             return _error(HTTPStatus.BAD_REQUEST, err.message, err.field)
         start, end = meter_bounds(now, settings)
         return self.json({"start": start.isoformat(), "end": end.isoformat()})
+
+
+class SettingsView(_View):
+    """The panel's settings: accent color and the provider's meter reading day."""
+
+    url = f"{API_BASE}/settings"
+    name = f"api:{DOMAIN}:settings"
+
+    async def patch(self, request: web.Request) -> web.Response:
+        checked = self._check(request)
+        if isinstance(checked, web.Response):
+            return checked
+        hass, entry = checked
+        try:
+            updated = clean_settings(await self._body(request), settings(entry))
+        except FieldError as err:
+            return _error(HTTPStatus.BAD_REQUEST, err.message, err.field)
+        # Only the settings change: no device or meter to sync.
+        hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_SETTINGS: updated})
+        return self.json({"settings": updated})
