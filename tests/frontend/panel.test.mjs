@@ -3,7 +3,7 @@
 // Run: node --test "tests/frontend/*.test.mjs"   (needs Playwright with Chromium)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { open, $, shot, addDevice } from "./harness.mjs";
+import { open, $, shot, addDevice, SHOTS } from "./harness.mjs";
 
 test("a device with one energy sensor is added with it, and shows in its area", async () => {
   const { browser, page, errors } = await open();
@@ -269,6 +269,78 @@ test("on a phone the list and the pages take turns, with a back button", async (
     await $(page, '[data-act="back"]').click();
     assert.equal(await $(page, "#rail").isVisible(), true);
     await shot(page, "phone-list");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+// The panel as Home Assistant's phone app shows it: below a top inset, sized 100dvh by its own CSS.
+async function underInset(page, inset = 90) {
+  await page.evaluate(inset => {
+    const el = document.querySelector("magnolia-energy-panel");
+    el.style.height = "";
+    document.body.style.paddingTop = `${inset}px`;
+    dispatchEvent(new Event("resize"));
+  }, inset);
+  await page.waitForTimeout(50);
+}
+// Where the bars are, and whether the page itself (not the list) can scroll.
+const bars = page => page.evaluate(() => {
+  const r = document.querySelector("magnolia-energy-panel").shadowRoot;
+  const box = sel => { const e = r.querySelector(sel); if (!e || !e.offsetParent) return null; const b = e.getBoundingClientRect(); return { top:Math.round(b.top), bottom:Math.round(b.bottom) }; };
+  const scrollers = [...r.querySelectorAll("*")].filter(e => e.offsetParent && e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+  return { head:box(".rhead"), foot:box(".rfoot"), dhead:box(".dhead"), dfoot:box(".dfoot"), vh:innerHeight,
+    pageScrolls:document.documentElement.scrollHeight > innerHeight + 1, scrollers:scrollers.map(e => e.id || e.className) };
+});
+
+test("on a phone below a top inset, the header and the Add device button stay put; only the list scrolls", async () => {
+  const { browser, page, errors } = await open({ narrow:true, width:390, height:640, dark:true, scale:SHOTS ? 3 : 1 });
+  try {
+    for (const d of ["Fridge", "Washer"]) { await addDevice(page, d, d === "Washer" ? "sensor.washer_energy" : undefined); await $(page, '[data-act="back"]').click(); }
+    for (const q of ["grid", "circuit"]) {
+      await $(page, '[data-act="add"]').first().click();
+      await $(page, '[data-act="add-mode"][data-mode="entity"]').click();
+      await $(page, "#aq").fill(q);
+      await $(page, '#addList [data-act="add-entity"]').first().click();
+      await $(page, '[data-act="save-source"]').click(); await page.waitForTimeout(50);
+      await $(page, '[data-act="back"]').click();
+    }
+    await underInset(page);
+    const before = await bars(page);
+    assert.equal(before.pageScrolls, false);
+    assert.equal(before.foot.bottom, before.vh);
+    assert.deepEqual(before.scrollers, ["railList"]);
+    await $(page, "#railList").evaluate(e => { e.scrollTop = e.scrollHeight; });
+    await page.mouse.wheel(0, 2000); await page.waitForTimeout(50);
+    const after = await bars(page);
+    assert.deepEqual([after.head, after.foot], [before.head, before.foot]);
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await shot(page, "phone-pinned-bars");
+
+    // The meter form keeps Cancel and Save in a bar at the bottom.
+    await $(page, '#railList .dev').first().click();
+    await $(page, '.dact [data-act="add-meter"]').click();
+    const form = await bars(page);
+    assert.equal(form.dfoot.bottom, form.vh);
+    assert.equal(form.dhead.top, 90);
+    assert.equal(form.pageScrolls, false);
+    assert.equal(await $(page, '.dfoot [data-act="save-meter"]').isVisible(), true);
+    await shot(page, "phone-form-bar");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("on a desktop the list and the page each scroll under fixed bars", async () => {
+  const { browser, page, errors } = await open({ width:1100, height:560 });
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    const b = await bars(page);
+    assert.equal(b.pageScrolls, false);
+    assert.equal(b.foot.bottom, b.vh);
+    assert.equal(b.dfoot.bottom, b.vh);
+    assert.equal(b.head.top, 0);
+    assert.equal(b.dhead.top, 0);
+    await shot(page, "desktop-form-bar");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
