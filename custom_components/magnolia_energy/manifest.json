@@ -1,0 +1,11 @@
+{
+  "domain": "magnolia_energy",
+  "name": "Magnolia Energy",
+  "codeowners": [
+    "@tavi747"
+  ],
+  "documentation": "https://github.com/tavi747/magnolia-energy",
+  "issue_tracker": "https://github.com/tavi747/magnolia-energy/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
