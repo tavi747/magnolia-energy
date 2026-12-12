@@ -240,7 +240,7 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     // The rail lists the meter under its device.
     assert.match(await $(page, "#railList .dev.mtr").innerText(), /This month\s*12\.34 kWh · Monthly/);
     await shot(page, "meter-page");
-    await $(page, '[data-act="toggle-table"]').click();
+    await $(page, '[data-act="chart-view"][data-view="table"]').click();
     assert.ok(await $(page, "#chart table").count() === 1 || (await $(page, "#chart").innerText()).includes("Nothing recorded"));
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
@@ -289,6 +289,55 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     await page.waitForTimeout(100);
     assert.equal(await $(page, ".dtitle h2").innerText(), "Washer");
     assert.match(await $(page, ".card.empty").innerText(), /No meters yet/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("the graph shows as a curve, bars or a table, and the choice is kept", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Today");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    const pressed = async () => (await $(page, '[data-act="chart-view"][aria-pressed="true"]').innerText()).trim();
+    const hasData = await $(page, "#chart svg").count() > 0;
+    // Bars by default.
+    assert.equal(await pressed(), "Bars");
+    assert.equal(await $(page, '.seg [data-act="chart-view"]').allInnerTexts().then(t => t.join("|")), "Graph|Bars|Table");
+    if (hasData) assert.ok(await $(page, "#chart .bar").count() > 0);
+
+    await $(page, '[data-act="chart-view"][data-view="curve"]').click();
+    assert.equal(await pressed(), "Graph");
+    if (hasData) {
+      assert.equal(await $(page, "#chart .bar").count(), 0);
+      assert.equal(await $(page, "#chart path.curve").count(), 1);
+      assert.match(await $(page, "#chart path.curve").getAttribute("d"), /^M[\d.]+,[\d.]+(C|$)/);
+      // Hovering a point shows its value.
+      await $(page, "#chart .hit").first().hover();
+      assert.match(await $(page, "#chart .tip").innerText(), /kWh|Nothing recorded/);
+      assert.equal(await $(page, "#chart .dot.hl").count(), 1);
+    }
+    await shot(page, "meter-curve");
+
+    await $(page, '[data-act="chart-view"][data-view="table"]').click();
+    assert.ok(await $(page, "#chart table").count() === 1 || !hasData);
+
+    // A new panel (the sidebar entry opened again) shows the graph the same way.
+    await $(page, '[data-act="chart-view"][data-view="curve"]').click();
+    await page.evaluate(() => {
+      document.querySelector("magnolia-energy-panel").remove();
+      const el = document.createElement("magnolia-energy-panel");
+      el.style.display = "block"; el.style.height = "900px";
+      document.body.appendChild(el);
+      el.hass = window.__hass;
+    });
+    await page.waitForTimeout(150);
+    await $(page, '#railList [data-act="meter"]').click();
+    await page.waitForTimeout(150);
+    assert.equal(await pressed(), "Graph");
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
