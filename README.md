@@ -1,3 +1,5 @@
+<img src="custom_components/magnolia_energy/brand/icon.png" alt="" width="96" align="right">
+
 # Magnolia Energy
 
 A Home Assistant custom integration for energy meters. Pick a device (or an energy sensor), then add meters to it that count its energy per day, per month from the day your bill starts, or per cycle of your choice. Each meter is a sensor of its own, with a page that shows the total so far, how far the cycle is, and a graph.

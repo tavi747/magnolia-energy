@@ -75,7 +75,7 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .rhead{padding:14px calc(16px + var(--sr)) 8px calc(16px + var(--sl))}
 .brand{display:flex;align-items:center;gap:10px;margin:0 0 12px}
 .brand .iconbtn{margin-left:-8px}
-.mark{width:32px;height:32px;border-radius:10px;background:var(--accent);color:var(--me-on-accent);display:grid;place-items:center;flex:none}
+.mark{width:32px;height:32px;border-radius:10px;background:linear-gradient(160deg,#fbab3a,#ef6a17);color:#fff;box-shadow:inset 0 0 0 1.5px #a5380b;display:grid;place-items:center;flex:none}
 .mark .i{width:18px;height:18px}
 .brand h1{margin:0;font-size:20px;line-height:1.2;letter-spacing:-.02em;font-weight:700}
 .brand small{display:block;margin-top:2px;color:var(--text2);font-size:12.5px;font-weight:500}
