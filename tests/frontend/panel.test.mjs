@@ -329,3 +329,23 @@ test("on a phone the list and the pages take turns, with a back button", async (
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test("entity IDs have a copy button that says Copied", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    // The device page: in the header and on the energy sensor row.
+    assert.equal(await $(page, '[data-act="copy"][data-id="sensor.fridge_energy"]').count(), 2);
+    // The test page is not a secure context, like Home Assistant over http, so this
+    // takes the fallback path. Catch what it copies.
+    await page.evaluate(() => document.addEventListener("copy", e => { window.__copied = document.activeElement?.value; }));
+    await $(page, '.dtitle [data-act="copy"]').click();
+    await page.waitForTimeout(50);
+    assert.equal(await page.evaluate(() => window.__copied), "sensor.fridge_energy");
+    assert.match(await $(page, '.dtitle [data-act="copy"]').innerText(), /Copied/);
+    await shot(page, "copy-entity-id");
+    await page.waitForTimeout(1600);
+    assert.equal(await $(page, '.dtitle [data-act="copy"]').innerText(), "");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

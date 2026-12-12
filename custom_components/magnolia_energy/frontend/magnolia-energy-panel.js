@@ -28,6 +28,10 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .i{width:20px;height:20px;flex:none;fill:currentColor}
 .mono{font-family:var(--mono)}
+.copy{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;margin:-4px 0 -4px 2px;padding:4px;border:0;border-radius:6px;background:transparent;color:var(--text2);font:inherit;font-size:12px}
+.copy:hover{background:var(--me-soft);color:var(--text)}
+.copy .i{width:15px;height:15px}
+.copy.done{color:var(--accent)}
 .app{display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);height:100%}
 #wrap[data-narrow] .app{grid-template-columns:minmax(0,1fr)}
 #wrap[data-narrow][data-screen="home"] .detail,#wrap[data-narrow]:not([data-screen="home"]) .rail{display:none}
@@ -187,10 +191,14 @@ const ICON = {
   pencil: "M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75L3 17.25z",
   chev: "M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z",
   info: "M11 9h2V7h-2m1 13c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8m0-18A10 10 0 002 12a10 10 0 0010 10 10 10 0 0010-10A10 10 0 0012 2m-1 15h2v-6h-2v6z",
+  copy: "M19 21H8V7h11m0-2H8a2 2 0 00-2 2v14a2 2 0 002 2h11a2 2 0 002-2V7a2 2 0 00-2-2m-3-4H4a2 2 0 00-2 2v14h2V3h12V1z",
+  check: "M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z",
   close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 };
 const icon = (name, cls = "i") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[name]}"/></svg>`;
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+// An entity ID in monospace with a button that copies it.
+const entityId = id => id ? `<span class="mono">${esc(id)}</span><button class="copy" data-act="copy" data-id="${esc(id)}" aria-label="Copy entity ID" title="Copy entity ID">${icon("copy")}</button>` : "";
 const errMsg = e => (e && e.body && e.body.message) || (e && e.message) || "Something went wrong.";
 const slug = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -518,7 +526,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       <div class="sechead"><h3>Energy sensor</h3></div>
       <ul class="rows"><li><div class="row">
         <div class="ico">${icon("flash")}</div>
-        <div class="rtxt"><span class="rname">${esc(e?.name || st?.attributes?.friendly_name || s.entity_id)}</span><span class="rsub mono">${esc(s.entity_id)}</span></div>
+        <div class="rtxt"><span class="rname">${esc(e?.name || st?.attributes?.friendly_name || s.entity_id)}</span><span class="rsub">${entityId(s.entity_id)}</span></div>
         <div class="rval">${esc(this._reading(s.entity_id))}</div>
         ${this.S.picker ? "" : `<button class="btn" data-act="change-sensor">Change</button>`}
       </div></li></ul>
@@ -529,7 +537,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <p style="margin-bottom:14px">No meters yet. Add one to count this device's energy per day, per month, or per cycle of your choice.</p>
           <button class="btn primary" data-act="add-meter">${icon("plus")}Add meter</button>
         </div>`}`;
-    const sub = `${esc(this._areaName(s.area_id))} · <span class="mono">${esc(s.entity_id)}</span>`;
+    const sub = `${esc(this._areaName(s.area_id))} · ${entityId(s.entity_id)}`;
     const actions = `<button class="btn primary" data-act="add-meter">${icon("plus")}Add meter</button>
       <button class="btn danger" data-act="ask-remove-source">Remove</button>`;
     return this._page(s.name, sub, actions, body);
@@ -823,7 +831,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const unit = st?.attributes?.unit_of_measurement || "";
     const c = this._cycle(m);
     const actions = `<button class="btn" data-act="edit-meter" data-id="${esc(m.id)}">${icon("pencil")}Edit</button>`;
-    const sub = `<span class="mono">${esc(m.entity_id || "")}</span> · ${esc(s.name)}`;
+    const sub = `${entityId(m.entity_id)}${m.entity_id ? " · " : ""}${esc(s.name)}`;
     if (!st || !c) {
       return this._page(m.name, sub, actions, `<div class="info">${icon("info")}<div>The meter is starting. Its total shows here in a moment.</div></div>`);
     }
@@ -864,7 +872,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
         <div class="chead"><h3>${this._chartTitle(c)}</h3>
           <button class="btn ghost" data-act="toggle-table" aria-pressed="${this.S.table}">${this.S.table ? "Show graph" : "Show table"}</button></div>
         <div class="chart" id="chart"><p class="none">Loading the graph…</p></div>
-        <p class="cnote">From the recorded statistics of <span class="mono">${esc(s.entity_id)}</span>. Each hour shows once Home Assistant has recorded it.</p>
+        <p class="cnote">From the recorded statistics of ${entityId(s.entity_id)}. Each hour shows once Home Assistant has recorded it.</p>
       </div>`;
     return this._page(m.name, sub, actions, body);
   }
@@ -1014,6 +1022,24 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   // ----- events -----
 
+  // Copies to the clipboard, with a fallback for Home Assistant opened over plain http,
+  // where navigator.clipboard is missing. Shows "Copied" on the button for a moment.
+  async _copy(btn, text) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;opacity:0;top:0;left:0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (_) {}
+      ta.remove();
+    }
+    if (!btn.isConnected) return;
+    clearTimeout(btn._t);
+    btn.classList.toggle("done", ok);
+    btn.innerHTML = ok ? `${icon("check")}<span>Copied</span>` : `<span>Couldn't copy</span>`;
+    btn._t = setTimeout(() => { btn.classList.remove("done"); btn.innerHTML = icon("copy"); }, 1500);
+  }
+
   _onClick(e) {
     const el = e.target.closest("[data-act]");
     if (!el || el.disabled) return;
@@ -1022,6 +1048,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     switch (act) {
       case "menu": this.dispatchEvent(new Event("hass-toggle-menu", { bubbles:true, composed:true })); break;
       case "reload": S.loading = true; this._render(); this._load(); break;
+      case "copy": this._copy(el, id); break;
       case "dismiss": S.error = null; this._renderDetail(); break;
       case "back": this._go({ screen:"home" }); break;
       case "source": this._go({ screen:"source", id }); break;
