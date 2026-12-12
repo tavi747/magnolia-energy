@@ -48,7 +48,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .btn.danger.solid{background:var(--me-danger);color:#fff;border-color:var(--me-danger)}
 .btn.ghost{border-color:transparent;background:transparent}
 .btn[disabled]{opacity:.5;cursor:not-allowed;filter:none}
-.btn .i{width:18px;height:18px}
+.btn .i,.btn > svg{width:18px;height:18px;flex:none}
 .iconbtn{display:inline-grid;place-items:center;width:44px;height:44px;border-radius:12px;border:0;background:transparent;color:var(--text)}
 .iconbtn:hover{background:var(--me-soft)}
 .fl{display:block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);margin:0 0 6px}
@@ -167,6 +167,10 @@ button.row[disabled]{opacity:.5;cursor:not-allowed;background:none}
 .banner div{flex:1;min-width:0;overflow-wrap:anywhere}
 .confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;margin:0 0 14px;border-radius:14px;border:1px solid var(--me-danger);background:color-mix(in srgb,var(--me-danger) 6%,var(--surface))}
 .confirm div{flex:1;min-width:200px;font-size:14.5px}
+.renames{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px;flex-basis:100%}
+.renames li{display:grid;gap:2px;padding:8px 10px;border-radius:10px;background:var(--surface);font-size:13.5px}
+.renames .mono{overflow-wrap:anywhere}
+.renames .old{color:var(--text2);text-decoration:line-through}
 .empty{text-align:center;padding:48px 20px;color:var(--text2)}
 .empty .ico{width:56px;height:56px;border-radius:18px;margin:0 auto 14px}
 .empty .ico .i{width:28px;height:28px}
@@ -509,7 +513,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   _go(view) {
     this.S.view = view;
-    this.S.confirm = null; this.S.picker = null; this.S.error = null;
+    this.S.confirm = null; this.S.picker = null; this.S.error = null; this.S.resetIds = null;
     if (view.screen !== "add") this.S.add = null;
     // The meter form is kept while its reset day is set on the settings page.
     if (view.screen !== "form" && !(view.screen === "settings" && view.from === "form")) this.S.form = null;
@@ -1071,8 +1075,37 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <p class="hint">New monthly meters reset on this day, so they follow your bill. Meters you already have keep their own day. Up to the 28th, so every month has the day.</p>
         </div>
       </div>
+      <div class="sechead"><h3>Entity IDs</h3></div>
+      <div class="card">${this._resetIdsCard()}</div>
       ${from ? `<div class="actions"><span class="spacer"></span><button class="btn primary" data-act="settings-back">${icon("back")}Back to the meter</button></div>` : ""}`;
     return this._page("Settings", "", "", body);
+  }
+
+  // Reset all entity IDs: the renames are listed and confirmed before anything changes.
+  _resetIdsCard() {
+    const r = this.S.resetIds;
+    const intro = `<p class="hint" style="margin-top:0">New meters get <span class="mono">sensor.me_{type}_{room}_{device}</span>. Reset all renames every meter that has another ID to its default one.</p>`;
+    const button = `<button class="btn" data-act="reset-ids-ask" ${r?.busy ? "disabled" : ""}>${lineIcon("revert")}Reset all entity IDs…</button>`;
+    if (!r) return intro + button;
+    if (r.busy) return intro + `<div class="info" aria-live="polite">${icon("info")}<div>${r.apply ? "Renaming…" : "Checking the meters…"}</div></div>`;
+    if (r.done !== undefined) return intro + `<div class="info" role="status">${icon("check")}<div>${r.done ? `Renamed ${plural(r.done, "meter")} to ${r.done === 1 ? "its default entity ID" : "their default entity IDs"}.` : "Nothing was renamed."}</div></div>` + button;
+    if (!r.changes.length) return intro + `<div class="info" role="status">${icon("info")}<div>Every meter already has its default entity ID.</div></div>` + button;
+    const rows = r.changes.map(c => `<li><span>${esc(c.source_name)} ${esc(c.name)}</span>
+      <span class="mono old">${esc(c.old)}</span><span class="mono">→ ${esc(c.new)}</span></li>`).join("");
+    return intro + `<div class="confirm" role="alert"><div>${r.changes.length === 1 ? "Rename 1 meter to its default entity ID? Home Assistant moves its history to the new ID." : `Rename ${r.changes.length} meters to their default entity IDs? Home Assistant moves their history to the new IDs.`} Dashboards, automations and scripts that use the old IDs need updating. Meters that already have their default ID are left as they are.</div>
+      <ul class="renames">${rows}</ul>
+      <span class="spacer" style="flex:1"></span><button class="btn" data-act="reset-ids-cancel">Cancel</button><button class="btn danger solid" data-act="reset-ids-apply">Rename ${plural(r.changes.length, "meter")}</button></div>`;
+  }
+
+  async _resetIds(apply) {
+    const S = this.S;
+    S.resetIds = { busy:true, apply };
+    this._renderDetail();
+    const res = await this._run(() => this._api(apply ? "POST" : "GET", "magnolia_energy/reset_entity_ids"));
+    if (S.view.screen !== "settings") return;
+    if (!res) { S.resetIds = null; this._renderDetail(); return; }
+    S.resetIds = apply ? { done:res.changes.length } : { changes:res.changes };
+    if (apply) await this._load(); else this._renderDetail();
   }
 
   async _saveSettings(patch) {
@@ -1393,6 +1426,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
       case "pick-sensor": this._changeSensor(id); break;
       case "ask-remove-source": S.confirm = "source"; this._renderDetail(); break;
       case "cancel-confirm": S.confirm = null; this._renderDetail(); break;
+      case "reset-ids-ask": this._resetIds(false); break;
+      case "reset-ids-apply": this._resetIds(true); break;
+      case "reset-ids-cancel": S.resetIds = null; this._renderDetail(); break;
       case "remove-source": this._removeSource(); break;
       case "add-meter": this._openForm(S.view.id); break;
       case "edit-meter": { const f = this._meter(id); if (f) this._openForm(f.source.id, id); break; }

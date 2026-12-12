@@ -482,6 +482,52 @@ test("the dark theme with a light accent color keeps the button text readable", 
   } finally { await browser.close(); }
 });
 
+test("settings: reset all entity IDs lists the renames, then makes them", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Bill");
+    await $(page, "#f-day").selectOption("15");
+    await $(page, "#f-oid").fill("fridge_bill");
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(150);
+    await $(page, '[data-act="source"]').first().click();
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Today");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    await page.waitForTimeout(50);
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(150);
+
+    await $(page, '[data-act="settings"]').click();
+    await $(page, '[data-act="reset-ids-ask"]').click();
+    await page.waitForTimeout(50);
+    // Only the meter that is not on its default is listed; nothing is renamed yet.
+    assert.equal(await $(page, ".renames li").count(), 1);
+    assert.match(await $(page, ".renames li").innerText(), /Fridge Bill\s*sensor\.fridge_bill\s*→ sensor\.me_energy_monthly_kitchen_fridge/);
+    assert.match(await $(page, ".confirm").innerText(), /Dashboards, automations and scripts that use the old IDs need updating/);
+    assert.equal((await page.evaluate(() => window.__calls)).filter(c => c.path === "magnolia_energy/reset_entity_ids" && c.method === "POST").length, 0);
+    await shot(page, "reset-entity-ids");
+    await $(page, '[data-act="reset-ids-cancel"]').click();
+    assert.equal(await $(page, ".renames").count(), 0);
+
+    await $(page, '[data-act="reset-ids-ask"]').click();
+    await page.waitForTimeout(50);
+    await $(page, '[data-act="reset-ids-apply"]').click();
+    await page.waitForTimeout(150);
+    assert.match(await $(page, '.card [role="status"]').innerText(), /Renamed 1 meter/);
+    assert.ok(await page.evaluate(() => !!window.__hass.states["sensor.me_energy_monthly_kitchen_fridge"]));
+    assert.match(await $(page, "#railList").innerText(), /Bill/);
+
+    // Again: nothing left to rename.
+    await $(page, '[data-act="reset-ids-ask"]').click();
+    await page.waitForTimeout(50);
+    assert.match(await $(page, '.card [role="status"]').innerText(), /Every meter already has its default entity ID/);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test("saving a meter goes back to its page without waiting for the full refresh", async () => {
   const { browser, page, errors } = await open();
   try {

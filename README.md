@@ -40,6 +40,7 @@ On a device's page, select **Add meter**:
 
   When another entity has that ID, `_2`, `_3`, … is added. The two buttons on the right of the field reset it to the default and copy it. An ID that another entity uses is refused.
   Meters you already have keep their entity IDs: changing the period or name never renames them. Reset to default fills in the default ID, and Save renames the entity (Home Assistant moves its history to the new ID; dashboards and automations that use the old one need updating).
+  To do it for every meter at once, use **Settings → Entity IDs → Reset all entity IDs**: it lists each rename (old → new ID) and changes nothing until you confirm. Meters already on their default are left out.
 - **Resets**:
   - **Daily**: at midnight.
   - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too). A new meter starts on your provider's meter reading day (see [Settings](#settings)); until you set it, the list's first choice, **Set provider meter reading day…**, takes you there and back.
