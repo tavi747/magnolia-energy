@@ -423,10 +423,27 @@ class MagnoliaEnergyPanel extends HTMLElement {
     return this._num(st.state, st.attributes.unit_of_measurement);
   }
   _date(d, opts) { return new Intl.DateTimeFormat(this._lang, { timeZone:this._tz, ...opts }).format(d); }
-  // Clock time in 24-hour form, such as 00:00 (h23 so midnight never shows as 24:00).
-  _time(d) { return this._date(d, { hour:"2-digit", minute:"2-digit", hourCycle:"h23" }); }
+  // Whether times show in 12-hour form, from the time format in the user's Home Assistant
+  // profile: 12, 24, as the language does, or as the system does. 24-hour when unknown.
+  get _hour12() {
+    const tf = this._hass?.locale?.time_format;
+    if (tf === "12") return true;
+    if (tf === "language" || tf === "system") {
+      try {
+        const opts = new Intl.DateTimeFormat(tf === "language" ? this._lang : undefined, { hour:"numeric" }).resolvedOptions();
+        return opts.hourCycle ? opts.hourCycle === "h12" || opts.hourCycle === "h11" : !!opts.hour12;
+      } catch { return false; }
+    }
+    return false;
+  }
+  // A clock time in the user's time format, such as 00:00 or 12:00 AM
+  // (h23 so midnight never shows as 24:00).
+  _clockOpts() { return this._hour12 ? { hour:"numeric", minute:"2-digit", hourCycle:"h12" } : { hour:"2-digit", minute:"2-digit", hourCycle:"h23" }; }
+  _time(d) { return this._date(d, this._clockOpts()); }
+  // Midnight, written as a clock time, for text about when meters reset.
+  get _midnight() { return new Intl.DateTimeFormat(this._lang, { timeZone:"UTC", ...this._clockOpts() }).format(new Date(Date.UTC(2020, 0, 1))); }
   _periodText(m) {
-    if (m.period === "daily") return "Daily, resets at 00:00";
+    if (m.period === "daily") return `Daily, resets at ${this._midnight}`;
     if (m.period === "monthly") return `Monthly, resets on the ${ordinal(m.reset_day)}`;
     const from = new Intl.DateTimeFormat(this._lang, { day:"numeric", month:"short", year:"numeric", timeZone:"UTC" })
       .format(new Date(`${m.start_date}T12:00:00Z`));
@@ -818,14 +835,14 @@ class MagnoliaEnergyPanel extends HTMLElement {
           </div>${err("period")}</div>
         ${f.period === "monthly" ? `<div class="field"><label class="fl" for="f-day">Day of the month it resets</label>
           <select id="f-day" class="in" ${inv("reset_day")} style="max-width:220px">${days.map(d => `<option value="${d}" ${d === Number(f.reset_day) ? "selected" : ""}>${ordinal(d)}</option>`).join("")}</select>
-          ${err("reset_day")}<p class="hint">At 00:00. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
+          ${err("reset_day")}<p class="hint">At ${esc(this._midnight)}. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
         ${f.period === "custom" ? `<div class="grid2">
           <div class="field"><label class="fl" for="f-days">Every (days)</label>
             <input id="f-days" class="in" type="number" inputmode="numeric" min="1" max="366" step="1" value="${esc(f.every_days)}" ${inv("every_days")}>${err("every_days")}</div>
           <div class="field"><label class="fl" for="f-start">Counting from</label>
             <input id="f-start" class="in" type="date" value="${esc(f.start_date)}" ${inv("start_date")}>${err("start_date")}</div>
         </div>` : ""}
-        ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at 00:00.</p>` : ""}
+        ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at ${esc(this._midnight)}.</p>` : ""}
         <div id="preview" class="info" aria-live="polite" style="margin-bottom:${f.meterId ? 0 : 18}px">${this._previewText()}</div>
         ${f.meterId ? "" : `<label class="cb"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
           <span><b>Count from the start of the current cycle</b><span class="hint" style="display:block;margin:2px 0 0">Adds what the energy sensor recorded since then. Off: the meter starts at 0 now.</span></span></label>`}
@@ -1032,7 +1049,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   _slotLabel(t, period, step) {
     if (period === "hour") {
-      const f = x => this._date(new Date(x), { hour:"2-digit", minute:"2-digit" });
+      const f = x => this._time(new Date(x));
       return `${f(t)}–${f(t + step)}`;
     }
     if (period === "day") return this._date(new Date(t), { weekday:"short", day:"numeric", month:"short" });
@@ -1123,7 +1140,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const every = period === "hour" ? (slots.length > 12 ? 6 : 3) : Math.max(1, Math.ceil(slots.length / 7));
     for (const sl of slots) {
       if (sl.i % every) continue;
-      const label = period === "hour" ? this._date(new Date(sl.start), { hour:"2-digit", minute:"2-digit" })
+      const label = period === "hour" ? this._time(new Date(sl.start))
         : this._date(new Date(sl.start), { day:"numeric", month:"short" });
       parts.push(`<text x="${ml + sl.i * sw + sw / 2}" y="${H - 6}" text-anchor="middle">${esc(label)}</text>`);
     }
