@@ -12,7 +12,7 @@ A Home Assistant custom integration for energy meters. Pick a device (or an ener
 2. Restart Home Assistant.
 3. **Settings → Devices & services → Add integration → Magnolia Energy.**
 
-**Energy meters** then shows in the sidebar (for administrators).
+**Magnolia Energy** then shows in the sidebar (for administrators).
 
 ## Add a device
 

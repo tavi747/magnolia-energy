@@ -3,11 +3,11 @@
     "step": {
       "user": {
         "title": "Magnolia Energy",
-        "description": "Adds the Energy meters panel to the sidebar. Pick devices and add their meters there."
+        "description": "Adds Magnolia Energy to the sidebar. Pick devices and add their meters there."
       }
     },
     "abort": {
-      "single_instance_allowed": "Magnolia Energy is already set up. Open Energy meters in the sidebar."
+      "single_instance_allowed": "Magnolia Energy is already set up. Open it from the sidebar."
     }
   }
 }
