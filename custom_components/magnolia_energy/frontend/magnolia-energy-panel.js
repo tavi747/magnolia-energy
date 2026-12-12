@@ -409,7 +409,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <div class="brand">
             ${this._wrap.hasAttribute("data-narrow") ? `<button class="iconbtn" data-act="menu" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
             <div class="mark">${icon("flash")}</div>
-            <div><h1>Energy meters</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
+            <div><h1>Magnolia Energy</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
           </div>
           <div class="search">${icon("search")}<input id="q" class="in" type="search" placeholder="Search devices and meters" aria-label="Search devices and meters" value="${esc(this.S.q)}" autocomplete="off"></div>
         </div>

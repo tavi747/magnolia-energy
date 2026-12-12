@@ -15,7 +15,7 @@ MODEL: Final = "Energy meters"
 
 # Sidebar panel.
 PANEL_URL_PATH: Final = "magnolia-energy"
-PANEL_TITLE: Final = "Energy meters"
+PANEL_TITLE: Final = "Magnolia Energy"
 PANEL_ICON: Final = "mdi:meter-electric"
 PANEL_ELEMENT: Final = "magnolia-energy-panel"
 STATIC_BASE_URL: Final = "/magnolia_energy_static"
