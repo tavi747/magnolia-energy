@@ -240,7 +240,7 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     // The rail lists the meter under its device.
     assert.match(await $(page, "#railList .dev.mtr").innerText(), /This month\s*12\.34 kWh · Monthly/);
     await shot(page, "meter-page");
-    await $(page, '[data-act="toggle-table"]').click();
+    await $(page, '[data-act="chart-view"][data-view="table"]').click();
     assert.ok(await $(page, "#chart table").count() === 1 || (await $(page, "#chart").innerText()).includes("Nothing recorded"));
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
@@ -293,6 +293,55 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
   } finally { await browser.close(); }
 });
 
+test("the graph shows as a curve, bars or a table, and the choice is kept", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Today");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    const pressed = async () => (await $(page, '[data-act="chart-view"][aria-pressed="true"]').innerText()).trim();
+    const hasData = await $(page, "#chart svg").count() > 0;
+    // Bars by default.
+    assert.equal(await pressed(), "Bars");
+    assert.equal(await $(page, '.seg [data-act="chart-view"]').allInnerTexts().then(t => t.join("|")), "Graph|Bars|Table");
+    if (hasData) assert.ok(await $(page, "#chart .bar").count() > 0);
+
+    await $(page, '[data-act="chart-view"][data-view="curve"]').click();
+    assert.equal(await pressed(), "Graph");
+    if (hasData) {
+      assert.equal(await $(page, "#chart .bar").count(), 0);
+      assert.equal(await $(page, "#chart path.curve").count(), 1);
+      assert.match(await $(page, "#chart path.curve").getAttribute("d"), /^M[\d.]+,[\d.]+(C|$)/);
+      // Hovering a point shows its value.
+      await $(page, "#chart .hit").first().hover();
+      assert.match(await $(page, "#chart .tip").innerText(), /kWh|Nothing recorded/);
+      assert.equal(await $(page, "#chart .dot.hl").count(), 1);
+    }
+    await shot(page, "meter-curve");
+
+    await $(page, '[data-act="chart-view"][data-view="table"]').click();
+    assert.ok(await $(page, "#chart table").count() === 1 || !hasData);
+
+    // A new panel (the sidebar entry opened again) shows the graph the same way.
+    await $(page, '[data-act="chart-view"][data-view="curve"]').click();
+    await page.evaluate(() => {
+      document.querySelector("magnolia-energy-panel").remove();
+      const el = document.createElement("magnolia-energy-panel");
+      el.style.display = "block"; el.style.height = "900px";
+      document.body.appendChild(el);
+      el.hass = window.__hass;
+    });
+    await page.waitForTimeout(150);
+    await $(page, '#railList [data-act="meter"]').click();
+    await page.waitForTimeout(150);
+    assert.equal(await pressed(), "Graph");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test("devices group by area in the sidebar; search; removing a device", async () => {
   const { browser, page, errors } = await open();
   try {
@@ -326,6 +375,50 @@ test("on a phone the list and the pages take turns, with a back button", async (
     await $(page, '[data-act="back"]').click();
     assert.equal(await $(page, "#rail").isVisible(), true);
     await shot(page, "phone-list");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("opened again, the panel shows what it loaded before at once and fetches only the graph's newest rows", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("This month");
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    const first = (await page.evaluate(() => window.__calls)).filter(c => c.ws);
+    assert.equal(first.length, 1);
+
+    // The sidebar entry is opened again: Home Assistant builds a new panel. The
+    // graph's cache is made stale and the state request is slow.
+    const lastRow = await page.evaluate(() => {
+      const old = document.querySelector("magnolia-energy-panel");
+      const entry = Object.values(old.S.stats)[0];
+      entry.at = 0;
+      old.remove();
+      window.__calls = [];
+      const api = window.__hass.callApi;
+      window.__hass = { ...window.__hass, callApi:(...a) => new Promise(r => setTimeout(r, 1000)).then(() => api(...a)) };
+      const el = document.createElement("magnolia-energy-panel");
+      el.style.display = "block"; el.style.height = "900px";
+      document.body.appendChild(el);
+      el.hass = window.__hass;
+      return entry.rows.at(-1)?.start ?? null;
+    });
+    await page.waitForTimeout(50);
+    assert.match(await $(page, "#railList").innerText(), /Fridge[\s\S]*This month/);
+    await $(page, '#railList [data-act="meter"]').click();
+    assert.equal(await $(page, ".dtitle h2").innerText(), "This month");
+    await page.waitForTimeout(100);
+    const ws = (await page.evaluate(() => window.__calls)).filter(c => c.ws);
+    assert.equal(ws.length, 1);
+    if (lastRow != null) {
+      // Only from the last cached row on (a cycle with no rows yet fetches it whole).
+      assert.equal(Date.parse(ws[0].ws.start_time), lastRow);
+      assert.ok(Date.parse(ws[0].ws.start_time) > Date.parse(first[0].ws.start_time) || lastRow === Date.parse(first[0].ws.start_time));
+      assert.ok(await $(page, "#chart .bar").count() > 0);
+    }
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

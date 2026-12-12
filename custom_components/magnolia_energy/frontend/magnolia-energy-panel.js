@@ -159,7 +159,7 @@ button.row[disabled]{opacity:.5;cursor:not-allowed;background:none}
 .tile{padding:12px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
 .tile .v{margin-top:6px;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
 .tile .v small{font-size:13px;font-weight:600;color:var(--text2);margin-left:3px}
-.chead{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.chead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 10px}
 .chead h3{flex:1;margin:0;font-size:15px;font-weight:700}
 .chart{position:relative;min-height:200px}
 .chart svg{display:block;width:100%;height:220px;overflow:visible}
@@ -170,6 +170,12 @@ button.row[disabled]{opacity:.5;cursor:not-allowed;background:none}
 .chart .base{stroke:color-mix(in srgb,var(--text) 35%,transparent);stroke-width:1}
 .chart text{fill:var(--text2);font-size:11px;font-family:var(--sans);font-variant-numeric:tabular-nums}
 .chart .hit{fill:transparent}
+.chart .curve{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.chart .under{fill:color-mix(in srgb,var(--accent) 16%,transparent)}
+.chart .dot{fill:var(--surface);stroke:var(--accent);stroke-width:2}
+.chart .dot.hl{fill:var(--accent);stroke:color-mix(in srgb,var(--accent) 72%,var(--text))}
+.chart.many .dot:not(.hl){display:none}
+.seg.sm button{min-height:36px;padding:0 14px;font-size:13.5px}
 .tip{position:absolute;pointer-events:none;z-index:3;padding:6px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.15);font-size:13px;white-space:nowrap;transform:translate(-50%,calc(-100% - 8px))}
 .tip b{display:block;font-variant-numeric:tabular-nums}
 .tip span{color:var(--text2)}
@@ -208,12 +214,18 @@ const MAX_RESET_DAY = 28;
 const NO_AREA = "\u0000none";
 const DAY = 86400000, HOUR = 3600000;
 const STATS_TTL = 5 * 60000;
+
+// Home Assistant builds the panel again each time its sidebar entry is opened,
+// but this script stays loaded. What was loaded last time is kept here, so the
+// panel shows it at once and refreshes it in the background.
+const CACHE = { data:null, stats:{} };
 const MAX_LIST = 200;
 
 const ordinal = n => {
   const s = ["th", "st", "nd", "rd"], v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 };
+const rowStart = r => typeof r.start === "number" ? r.start : Date.parse(r.start);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The smallest "nice" number (1, 2, 2.5 or 5 times a power of ten) at or above v.
@@ -223,15 +235,48 @@ function niceCeil(v) {
   return 10 * p;
 }
 
+// How a meter's graph is shown: a curve, bars or a table. Kept in the browser
+// between visits; also kept here, for browsers that refuse local storage.
+const CHART_VIEWS = [["curve", "Graph"], ["bars", "Bars"], ["table", "Table"]];
+const CHART_VIEW_KEY = "magnolia_energy.chart_view";
+let chartView = "bars";
+try { chartView = localStorage.getItem(CHART_VIEW_KEY) || chartView; } catch (_) {}
+if (!CHART_VIEWS.some(([v]) => v === chartView)) chartView = "bars";
+const saveChartView = v => { chartView = v; try { localStorage.setItem(CHART_VIEW_KEY, v); } catch (_) {} };
+
+// A smooth path through the points that never bends above or below its
+// neighbours (monotone cubic, Fritsch–Carlson), so no day dips under zero.
+function smoothPath(pts) {
+  const n = pts.length;
+  if (n < 2) return n ? `M${pts[0][0]},${pts[0][1]}` : "";
+  const d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
+  m.push(d[0]);
+  for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
+  m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  let path = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], dx = (x1 - x0) / 3;
+    path += `C${x0 + dx},${y0 + m[i] * dx} ${x1 - dx},${y1 - m[i + 1] * dx} ${x1},${y1}`;
+  }
+  return path;
+}
+
 class MagnoliaEnergyPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode:"open" });
     this.S = {
-      data:null, loading:true, loadErr:null, error:null, q:"",
+      data:CACHE.data, loading:!CACHE.data, loadErr:null, error:null, q:"",
       view:{ screen:"home" }, add:null, form:null, confirm:null, picker:null,
-      stats:{}, table:false,
+      stats:CACHE.stats, table:false,
     };
+    this.S.chart = chartView;
     this._narrow = false;
     this._started = false;
     this._liveQueued = false;
@@ -269,7 +314,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       if (w && w !== lastWidth) { lastWidth = w; this._drawChart(); }
     });
     this._render();
-    this._load();
+    this._load({ quiet:!!this.S.data });
   }
 
   _layout() {
@@ -278,11 +323,15 @@ class MagnoliaEnergyPanel extends HTMLElement {
     this._wrap.dataset.screen = this.S.view.screen;
   }
 
-  async _load() {
+  // quiet: a refresh behind what is already shown, redrawn only if something changed.
+  async _load({ quiet = false } = {}) {
     try {
-      this.S.data = await this._api("GET", "magnolia_energy/state");
+      const data = await this._api("GET", "magnolia_energy/state");
+      if (quiet && JSON.stringify(data) === JSON.stringify(this.S.data)) return;
+      this.S.data = CACHE.data = data;
       this.S.loadErr = null;
     } catch (e) {
+      if (quiet) return;
       this.S.loadErr = errMsg(e);
     }
     this.S.loading = false;
@@ -417,7 +466,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <div class="brand">
             ${this._wrap.hasAttribute("data-narrow") ? `<button class="iconbtn" data-act="menu" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
             <div class="mark">${icon("flash")}</div>
-            <div><h1>Energy meters</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
+            <div><h1>Magnolia Energy</h1><small>${plural(n, "device")} · ${plural(m, "meter")}</small></div>
           </div>
           <div class="search">${icon("search")}<input id="q" class="in" type="search" placeholder="Search devices and meters" aria-label="Search devices and meters" value="${esc(this.S.q)}" autocomplete="off"></div>
         </div>
@@ -870,7 +919,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
       </div>
       <div class="card">
         <div class="chead"><h3>${this._chartTitle(c)}</h3>
-          <button class="btn ghost" data-act="toggle-table" aria-pressed="${this.S.table}">${this.S.table ? "Show graph" : "Show table"}</button></div>
+          <div class="seg sm" role="group" aria-label="Show as">
+            ${CHART_VIEWS.map(([v, label]) => `<button data-act="chart-view" data-view="${v}" aria-pressed="${this.S.chart === v}">${label}</button>`).join("")}
+          </div></div>
         <div class="chart" id="chart"><p class="none">Loading the graph…</p></div>
         <p class="cnote">From the recorded statistics of ${entityId(s.entity_id)}. Each hour shows once Home Assistant has recorded it.</p>
       </div>`;
@@ -896,19 +947,24 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (box) { this._resize.disconnect(); this._resize.observe(box); }
     const key = this._chartKey(s, c);
     const cached = this.S.stats[key];
-    if (cached?.rows && Date.now() - cached.at < STATS_TTL) { this._drawChart(); return; }
-    if (cached?.pending) { this._drawChart(); return; }
+    // What is cached shows at once, even while newer rows are fetched.
+    this._drawChart();
+    if (cached?.pending || (cached?.rows && !cached.error && Date.now() - cached.at < STATS_TTL)) return;
     this.S.stats[key] = { ...(cached || {}), pending:true };
-    let rows = [], error = null;
+    // Hours, days and weeks that are over do not change: only the last one
+    // cached (it may still have been filling) and those after it are fetched.
+    const old = cached?.rows && !cached.error ? cached.rows : [];
+    const from = old.length ? rowStart(old[old.length - 1]) : c.start;
+    let rows = old, error = null;
     try {
       const res = await this._hass.callWS({
         type:"recorder/statistics_during_period",
-        start_time:new Date(c.start).toISOString(), end_time:new Date(c.end).toISOString(),
+        start_time:new Date(from).toISOString(), end_time:new Date(c.end).toISOString(),
         statistic_ids:[s.entity_id], period:this._chartPeriod(c), types:["change"],
       });
-      rows = (res && res[s.entity_id]) || [];
+      rows = [...old.filter(r => rowStart(r) < from), ...((res && res[s.entity_id]) || [])];
     } catch (e) { error = errMsg(e); }
-    this.S.stats[key] = { rows, error, at:Date.now() };
+    this.S.stats[key] = error && old.length ? { rows:old, error:null, at:Date.now() } : { rows, error, at:Date.now() };
     this._drawChart();
   }
 
@@ -918,7 +974,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const n = Math.max(1, Math.round((c.end - c.start) / step));
     const slots = Array.from({ length:n }, (_, i) => ({ i, start:c.start + i * step, value:null }));
     for (const r of rows) {
-      const start = typeof r.start === "number" ? r.start : Date.parse(r.start);
+      const start = rowStart(r);
       // Rounding absorbs the hour a day gains or loses when the clocks change.
       const i = Math.min(Math.max(Math.round((start - c.start) / step), 0), n - 1);
       if (r.change != null) slots[i].value = (slots[i].value || 0) + Number(r.change);
@@ -956,23 +1012,27 @@ class MagnoliaEnergyPanel extends HTMLElement {
       box.innerHTML = `<p class="none">Nothing recorded in this cycle yet. Home Assistant records the energy sensor's statistics every hour, so the first bar shows within the hour.</p>`;
       return;
     }
-    if (this.S.table) {
+    box.classList.remove("many");
+    if (this.S.chart === "table") {
       box.innerHTML = `<table class="ctable"><thead><tr><th scope="col">${period === "hour" ? "Hour" : period === "day" ? "Day" : "Week"}</th><th scope="col">Energy</th></tr></thead><tbody>
         ${slots.filter(sl => !sl.future).map(sl => `<tr><td>${esc(sl.label)}</td><td>${sl.value == null ? "—" : esc(this._num(sl.value, unit))}</td></tr>`).join("")}</tbody></table>`;
       return;
     }
-    box.innerHTML = this._svg(slots, period, c, box.clientWidth || 640, unit);
+    const curve = this.S.chart === "curve";
+    box.innerHTML = this._svg(slots, period, c, box.clientWidth || 640, unit, curve);
+    // With many points the dots would crowd the curve: only the hovered one shows.
+    box.classList.toggle("many", curve && (box.clientWidth || 640) / slots.length < 14);
     const tip = document.createElement("div");
     tip.className = "tip"; tip.hidden = true;
     box.appendChild(tip);
     const svg = box.querySelector("svg");
-    const clear = () => box.querySelectorAll(".bar.hl").forEach(b => b.classList.remove("hl"));
+    const clear = () => box.querySelectorAll(".hl").forEach(b => b.classList.remove("hl"));
     svg.addEventListener("pointerover", e => {
       const el = e.target;
       if (el.dataset?.i == null || !el.classList.contains("hit")) return;
       const sl = slots[Number(el.dataset.i)];
       clear();
-      box.querySelector(`.bar[data-i="${sl.i}"]`)?.classList.add("hl");
+      box.querySelector(`.bar[data-i="${sl.i}"],.dot[data-i="${sl.i}"]`)?.classList.add("hl");
       tip.innerHTML = `<b>${sl.future ? "Still to come" : sl.value == null ? "Nothing recorded" : esc(this._num(sl.value, unit))}</b><span>${esc(sl.label)}</span>`;
       const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
       tip.style.left = `${Math.min(Math.max(r.left - b.left + r.width / 2, 80), b.width - 80)}px`;
@@ -982,7 +1042,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     svg.addEventListener("pointerleave", () => { tip.hidden = true; clear(); });
   }
 
-  _svg(slots, period, c, width, unit) {
+  _svg(slots, period, c, width, unit, curve = false) {
     const H = 220, ml = 50, mr = 6, mt = 10, mb = 24;
     const pw = Math.max(width - ml - mr, 50), ph = H - mt - mb;
     const max = Math.max(...slots.map(sl => sl.value || 0), 0);
@@ -997,8 +1057,19 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (firstFuture >= 0) parts.push(`<rect class="rest" x="${ml + firstFuture * sw}" y="${mt}" width="${pw - firstFuture * sw}" height="${ph}" rx="4"/>`);
     for (const t of [top / 2, top]) parts.push(`<line class="grid" x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}"/>`);
     for (const t of [0, top / 2, top]) parts.push(`<text x="${ml - 8}" y="${y(t) + 4}" text-anchor="end">${esc(this._num(t))}</text>`);
+    if (curve) {
+      // Through the middle of each hour, day or week up to the last one recorded
+      // (the current one is often not recorded yet); a gap before it counts as zero.
+      let last = slots.length - 1;
+      while (last > 0 && (slots[last].future || slots[last].value == null)) last--;
+      const pts = slots.slice(0, last + 1).map(sl => [ml + sl.i * sw + sw / 2, y(sl.value || 0), sl.i]);
+      const base = mt + ph, line = smoothPath(pts);
+      if (pts.length > 1) parts.push(`<path class="under" d="${line}L${pts[pts.length - 1][0]},${base}L${pts[0][0]},${base}Z"/>`);
+      parts.push(`<path class="curve" d="${line}"/>`);
+      for (const [x, yy, i] of pts) parts.push(`<circle class="dot" data-i="${i}" cx="${x}" cy="${yy}" r="3.5"/>`);
+    }
     for (const sl of slots) {
-      if (!(sl.value > 0)) continue;
+      if (curve || !(sl.value > 0)) continue;
       const x = ml + sl.i * sw + gap / 2, yy = y(sl.value), base = mt + ph;
       const r = Math.min(4, bw / 2, base - yy);
       parts.push(`<path class="bar" data-i="${sl.i}" d="M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${base}Z"/>`);
@@ -1014,7 +1085,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }
     // Hover targets: the whole column, wider than the bar.
     for (const sl of slots) {
-      parts.push(`<rect class="hit" data-i="${sl.i}" data-top="${sl.value > 0 ? y(sl.value) : mt + ph}" x="${ml + sl.i * sw}" y="${mt}" width="${sw}" height="${ph}"/>`);
+      parts.push(`<rect class="hit" data-i="${sl.i}" data-top="${sl.value > 0 ? y(sl.value) - (curve ? 4 : 0) : mt + ph}" x="${ml + sl.i * sw}" y="${mt}" width="${sw}" height="${ph}"/>`);
     }
     const sum = slots.reduce((a, sl) => a + (sl.value || 0), 0);
     return `<svg viewBox="0 0 ${width} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(this._chartTitle(c))}: ${esc(this._num(sum, unit))} recorded so far">${parts.join("")}</svg>`;
@@ -1081,10 +1152,10 @@ class MagnoliaEnergyPanel extends HTMLElement {
       case "save-meter": this._saveMeter(); break;
       case "ask-delete-meter": S.confirm = "meter"; this._renderDetail(); break;
       case "delete-meter": this._deleteMeter(); break;
-      case "toggle-table":
-        S.table = !S.table;
-        el.setAttribute("aria-pressed", String(S.table));
-        el.textContent = S.table ? "Show graph" : "Show table";
+      case "chart-view":
+        S.chart = el.dataset.view;
+        saveChartView(S.chart);
+        el.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === el)));
         this._drawChart(); break;
     }
   }
