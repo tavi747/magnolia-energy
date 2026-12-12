@@ -1024,8 +1024,18 @@ class MagnoliaEnergyPanel extends HTMLElement {
       : await this._run(() => this._api("POST", "magnolia_energy/meters", { ...body, source_id:f.sourceId, backfill:f.backfill }));
     f.saving = false;
     if (!res) { this._renderDetail(); return; }
-    await this._load();
+    // The saved meter goes in the list at once and its page opens; the full
+    // state is refreshed behind it instead of holding the form open.
+    this._putMeter(f.sourceId, res.meter);
     this._go({ screen:"meter", id:res.meter.id });
+    this._load({ quiet:true });
+  }
+
+  _putMeter(sourceId, meter) {
+    const s = this._source(sourceId);
+    if (!s) return;
+    const i = s.meters.findIndex(m => m.id === meter.id);
+    if (i >= 0) s.meters[i] = meter; else s.meters.push(meter);
   }
 
   // ----- settings -----
