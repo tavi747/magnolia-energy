@@ -205,6 +205,13 @@ button.row[disabled]{opacity:.5;cursor:not-allowed;background:none}
 .chart svg{display:block;width:100%;height:220px;overflow:visible}
 .chart .bar{fill:var(--accent)}
 .chart .bar.hl{fill:color-mix(in srgb,var(--accent) 72%,var(--text))}
+/* Saturdays and Sundays: the accent, faded toward the page (lighter in light themes, darker in dark ones). */
+.chart .bar.we{fill:color-mix(in srgb,var(--accent) 45%,var(--surface))}
+.chart .bar.we.hl{fill:color-mix(in srgb,var(--accent) 60%,var(--text))}
+.clegend{display:flex;gap:16px;justify-content:flex-end;margin:6px 0 0;font-size:12.5px;color:var(--text2)}
+.clegend span{display:inline-flex;align-items:center;gap:6px}
+.clegend i{width:10px;height:10px;border-radius:3px;background:var(--accent)}
+.clegend i.we{background:color-mix(in srgb,var(--accent) 45%,var(--surface))}
 .chart .rest{fill:var(--me-field)}
 .chart .grid{stroke:var(--line);stroke-width:1}
 .chart .base{stroke:color-mix(in srgb,var(--text) 35%,transparent);stroke-width:1}
@@ -518,7 +525,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
   get _tz() { return this.S.data?.time_zone || this._hass?.config?.time_zone || undefined; }
   get _lang() { return this._hass?.locale?.language || this._hass?.language || "en"; }
   _sources() { return this.S.data?.sources || []; }
-  get _settings() { return this.S.data?.settings || { accent_color:null, reading_day:null }; }
+  get _settings() { return this.S.data?.settings || { accent_color:null, reading_day:null, weekend_bars:true }; }
   _source(id) { return this._sources().find(s => s.id === id); }
   _meter(id) {
     for (const s of this._sources()) { const m = s.meters.find(x => x.id === id); if (m) return { meter:m, source:s }; }
@@ -1147,6 +1154,11 @@ class MagnoliaEnergyPanel extends HTMLElement {
           <p class="hint">New monthly meters reset on this day, so they follow your bill. Meters you already have keep their own day. Up to the 28th, so every month has the day.</p>
         </div>
       </div>
+      <div class="sechead"><h3>Graph</h3></div>
+      <div class="card">
+        <label class="cb"><input id="s-weekend" type="checkbox" ${st.weekend_bars !== false ? "checked" : ""}>
+          <span><b>Color weekend bars differently</b><span class="hint" style="display:block;margin:2px 0 0">In a graph of energy per day, Saturdays and Sundays get a lighter shade of the accent color.</span></span></label>
+      </div>
       <div class="sechead"><h3>Entity IDs</h3></div>
       <div class="card">${this._resetIdsCard()}</div>`;
     const foot = from ? `<span class="spacer"></span><button class="btn primary" data-act="settings-back">${icon("back")}Back to the meter</button>` : "";
@@ -1297,9 +1309,12 @@ class MagnoliaEnergyPanel extends HTMLElement {
       const i = Math.min(Math.max(Math.round((start - c.start) / step), 0), n - 1);
       if (r.change != null) slots[i].value = (slots[i].value || 0) + Number(r.change);
     }
+    // Saturdays and Sundays where Home Assistant is.
+    const weekday = new Intl.DateTimeFormat("en-US", { timeZone:this._tz, weekday:"short" });
     for (const sl of slots) {
       sl.future = sl.start > c.now;
       sl.label = this._slotLabel(sl.start, period, step);
+      sl.weekend = period === "day" && /^S(at|un)/.test(weekday.format(new Date(sl.start)));
     }
     return slots;
   }
@@ -1337,7 +1352,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
       return;
     }
     const curve = this.S.chart === "curve";
-    box.innerHTML = this._svg(slots, period, c, box.clientWidth || 640, unit, curve);
+    const weekend = !curve && this._settings.weekend_bars !== false && slots.some(sl => sl.weekend);
+    box.innerHTML = this._svg(slots, period, c, box.clientWidth || 640, unit, curve, weekend)
+      + (weekend ? `<div class="clegend" aria-hidden="true"><span><i></i>Weekdays</span><span><i class="we"></i>Weekend</span></div>` : "");
     // With many points the dots would crowd the curve: only the hovered one shows.
     box.classList.toggle("many", curve && (box.clientWidth || 640) / slots.length < 14);
     const tip = document.createElement("div");
@@ -1360,7 +1377,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     svg.addEventListener("pointerleave", () => { tip.hidden = true; clear(); });
   }
 
-  _svg(slots, period, c, width, unit, curve = false) {
+  _svg(slots, period, c, width, unit, curve = false, weekend = false) {
     const H = 220, ml = 50, mr = 6, mt = 10, mb = 24;
     const pw = Math.max(width - ml - mr, 50), ph = H - mt - mb;
     const max = Math.max(...slots.map(sl => sl.value || 0), 0);
@@ -1390,7 +1407,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       if (curve || !(sl.value > 0)) continue;
       const x = ml + sl.i * sw + gap / 2, yy = y(sl.value), base = mt + ph;
       const r = Math.min(4, bw / 2, base - yy);
-      parts.push(`<path class="bar" data-i="${sl.i}" d="M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${base}Z"/>`);
+      parts.push(`<path class="bar${weekend && sl.weekend ? " we" : ""}" data-i="${sl.i}" d="M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${base}Z"/>`);
     }
     parts.push(`<line class="base" x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}"/>`);
     // A few labels along the bottom.
@@ -1566,6 +1583,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
   _onChange(e) {
     const t = e.target, f = this.S.form;
     if (t.id === "s-color") { this._saveSettings({ accent_color:t.value }); return; }
+    if (t.id === "s-weekend") { this._saveSettings({ weekend_bars:t.checked }); return; }
     if (t.id === "s-day") { this._saveSettings({ reading_day:t.value ? Number(t.value) : null }); return; }
     if (!f) return;
     if (t.id === "f-day") {

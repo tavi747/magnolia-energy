@@ -29,7 +29,7 @@ OBJECT_ID_RE = re.compile(r"^(?!_)(?!.*__)[a-z0-9_]+(?<!_)$")
 HEX_COLOR_RE = re.compile(r"^#[0-9a-f]{6}$")
 
 # The panel's settings, and their values before anything is picked.
-DEFAULT_SETTINGS: dict[str, Any] = {"accent_color": None, "reading_day": None}
+DEFAULT_SETTINGS: dict[str, Any] = {"accent_color": None, "reading_day": None, "weekend_bars": True}
 
 
 class FieldError(ValueError):
@@ -192,6 +192,7 @@ def clean_settings(data: dict[str, Any], current: dict[str, Any]) -> dict[str, A
     accent_color: "#rrggbb", or null for the theme's color.
     reading_day: the day of the month the provider reads the meter (1 to 28),
     or null when not set yet. New monthly meters reset on it.
+    weekend_bars: true to draw the bars of Saturdays and Sundays in another color.
     """
     result = {**DEFAULT_SETTINGS, **{k: v for k, v in current.items() if k in DEFAULT_SETTINGS}}
     if "accent_color" in data:
@@ -208,4 +209,8 @@ def clean_settings(data: dict[str, Any], current: dict[str, Any]) -> dict[str, A
             result["reading_day"] = None
         else:
             result["reading_day"] = _int(data, "reading_day", MIN_RESET_DAY, MAX_RESET_DAY, "The meter reading day")
+    if "weekend_bars" in data:
+        if not isinstance(data["weekend_bars"], bool):
+            raise FieldError("weekend_bars", "Pick on or off.")
+        result["weekend_bars"] = data["weekend_bars"]
     return result

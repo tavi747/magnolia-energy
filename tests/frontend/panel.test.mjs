@@ -515,6 +515,51 @@ test("settings: the accent color and the provider meter reading day, kept by the
   } finally { await browser.close(); }
 });
 
+test("weekend bars get their own color, which the settings can turn off", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Bill");
+    // A monthly meter that reset at least 14 days ago, so the cycle so far holds two weekends.
+    const day = Math.min(28, new Date(Date.now() - 14 * 864e5).getDate());
+    await $(page, "#f-day").selectOption(String(day));
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    const weekendDays = () => page.evaluate(() => [...document.querySelector("magnolia-energy-panel").shadowRoot.querySelectorAll("#chart .bar")]
+      .map(b => b.classList.contains("we")));
+    const marks = await weekendDays();
+    assert.ok(marks.length >= 10);
+    // The weekend bars are the Saturdays and Sundays: 2 in every 7 days in a row.
+    assert.ok(marks.filter(Boolean).length >= 4 && marks.filter(Boolean).length <= 10, String(marks));
+    const fill = sel => $(page, sel).first().evaluate(el => getComputedStyle(el).fill);
+    assert.notEqual(await fill("#chart .bar.we"), await fill("#chart .bar:not(.we)"));
+    assert.match(await $(page, "#chart .clegend").innerText(), /Weekdays\s*Weekend/);
+    await shot(page, "weekend-bars");
+
+    // The curve has no weekend colors.
+    await $(page, '[data-act="chart-view"][data-view="curve"]').click();
+    assert.equal(await $(page, "#chart .clegend").count(), 0);
+    await $(page, '[data-act="chart-view"][data-view="bars"]').click();
+
+    // Off in the settings: every bar in the accent color.
+    await $(page, '[data-act="settings"]').click();
+    assert.equal(await $(page, "#s-weekend").isChecked(), true);
+    await shot(page, "settings-weekend");
+    await $(page, "#s-weekend").uncheck();
+    await page.waitForTimeout(50);
+    const patches = (await page.evaluate(() => window.__calls)).filter(c => c.path === "magnolia_energy/settings").map(c => c.body);
+    assert.deepEqual(patches, [{ weekend_bars:false }]);
+    assert.equal(await $(page, "#s-weekend").isChecked(), false);
+    await $(page, '#railList [data-act="meter"]').click();
+    await page.waitForTimeout(100);
+    assert.ok(await $(page, "#chart .bar").count() >= 10);
+    assert.equal(await $(page, "#chart .bar.we").count(), 0);
+    assert.equal(await $(page, "#chart .clegend").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test("with no meter reading day yet, the reset day list leads to the settings and back to the form", async () => {
   const { browser, page, errors } = await open();
   try {
