@@ -422,7 +422,7 @@ class CycleView(_View):
 
 
 class SettingsView(_View):
-    """The panel's settings: accent color and the provider's meter reading day."""
+    """The panel's settings: accent color, the provider's meter reading day, weekend bars."""
 
     url = f"{API_BASE}/settings"
     name = f"api:{DOMAIN}:settings"

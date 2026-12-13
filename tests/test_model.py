@@ -78,14 +78,16 @@ def test_unknown_period():
 
 
 def test_settings_start_unset_and_change_one_field_at_a_time():
-    assert clean_settings({}, {}) == {"accent_color": None, "reading_day": None}
+    assert clean_settings({}, {}) == {"accent_color": None, "reading_day": None, "weekend_bars": True}
     current = clean_settings({"accent_color": " #EF6C17 "}, {})
-    assert current == {"accent_color": "#ef6c17", "reading_day": None}
+    assert current == {"accent_color": "#ef6c17", "reading_day": None, "weekend_bars": True}
     current = clean_settings({"reading_day": "18"}, current)
-    assert current == {"accent_color": "#ef6c17", "reading_day": 18}
-    assert clean_settings({"accent_color": None, "reading_day": ""}, current) == {"accent_color": None, "reading_day": None}
+    assert current == {"accent_color": "#ef6c17", "reading_day": 18, "weekend_bars": True}
+    current = clean_settings({"weekend_bars": False}, current)
+    assert current == {"accent_color": "#ef6c17", "reading_day": 18, "weekend_bars": False}
+    assert clean_settings({"accent_color": None, "reading_day": ""}, current) == {"accent_color": None, "reading_day": None, "weekend_bars": False}
     # Unknown keys are dropped.
-    assert clean_settings({"x": 1}, {"x": 2, "reading_day": 3}) == {"accent_color": None, "reading_day": 3}
+    assert clean_settings({"x": 1}, {"x": 2, "reading_day": 3}) == {"accent_color": None, "reading_day": 3, "weekend_bars": True}
 
 
 @pytest.mark.parametrize(
@@ -97,6 +99,8 @@ def test_settings_start_unset_and_change_one_field_at_a_time():
         ({"reading_day": 0}, "reading_day"),
         ({"reading_day": 29}, "reading_day"),
         ({"reading_day": True}, "reading_day"),
+        ({"weekend_bars": "yes"}, "weekend_bars"),
+        ({"weekend_bars": None}, "weekend_bars"),
     ],
 )
 def test_invalid_settings(data, field):

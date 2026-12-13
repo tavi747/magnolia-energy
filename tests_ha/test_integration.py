@@ -177,14 +177,16 @@ async def test_settings_are_kept_with_the_meters(hass, hass_client, setup):
     entry, device, _ = setup
     client = await hass_client()
     state = await (await client.get("/api/magnolia_energy/state")).json()
-    assert state["settings"] == {"accent_color": None, "reading_day": None}
+    assert state["settings"] == {"accent_color": None, "reading_day": None, "weekend_bars": True}
 
     resp = await client.patch("/api/magnolia_energy/settings", json={"reading_day": 29})
     assert resp.status == 400 and (await resp.json())["field"] == "reading_day"
     resp = await client.patch("/api/magnolia_energy/settings", json={"reading_day": 18})
     assert resp.status == 200, await resp.text()
     resp = await client.patch("/api/magnolia_energy/settings", json={"accent_color": "#EF6C17"})
-    assert (await resp.json())["settings"] == {"accent_color": "#ef6c17", "reading_day": 18}
+    assert (await resp.json())["settings"] == {"accent_color": "#ef6c17", "reading_day": 18, "weekend_bars": True}
+    resp = await client.patch("/api/magnolia_energy/settings", json={"weekend_bars": False})
+    assert (await resp.json())["settings"] == {"accent_color": "#ef6c17", "reading_day": 18, "weekend_bars": False}
 
     # Adding a meter keeps the settings, and they survive a reload.
     source = (await (await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})).json())["source"]
@@ -192,7 +194,7 @@ async def test_settings_are_kept_with_the_meters(hass, hass_client, setup):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     state = await (await client.get("/api/magnolia_energy/state")).json()
-    assert state["settings"] == {"accent_color": "#ef6c17", "reading_day": 18}
+    assert state["settings"] == {"accent_color": "#ef6c17", "reading_day": 18, "weekend_bars": False}
     assert state["sources"][0]["meters"][0]["reset_day"] == 18
 
 

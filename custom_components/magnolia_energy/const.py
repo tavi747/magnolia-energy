@@ -24,7 +24,7 @@ API_BASE: Final = "/api/magnolia_energy"
 # Entry options: the picked devices (or energy sensors), and their meters.
 CONF_SOURCES: Final = "sources"
 CONF_METERS: Final = "meters"
-# Entry option: the panel's settings (accent color, provider meter reading day).
+# Entry option: the panel's settings (accent color, provider meter reading day, weekend bars).
 CONF_SETTINGS: Final = "settings"
 
 # Meter periods.

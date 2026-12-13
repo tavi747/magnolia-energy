@@ -29,7 +29,7 @@ const STATES = {
   "sensor.taken": { entity_id:"sensor.taken", state:"1", attributes:{} },
 };
 const STATE = {
-  sources: [], time_zone:"America/Toronto", settings:{ accent_color:null, reading_day:null },
+  sources: [], time_zone:"America/Toronto", settings:{ accent_color:null, reading_day:null, weekend_bars:true },
   areas: [{ area_id:"kitchen", name:"Kitchen" }, { area_id:"laundry", name:"Laundry" }, { area_id:"basement", name:"Basement" }],
   devices: [
     { id:"d-fridge", name:"Fridge", area_id:"kitchen", model:"Plug", energy:["sensor.fridge_energy"] },
