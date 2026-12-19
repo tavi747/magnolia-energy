@@ -21,13 +21,19 @@ jobs:
       - run: python -m pytest -q tests
 
   homeassistant:
-    name: Home Assistant tests
+    name: Home Assistant tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pip picks the newest Home Assistant each Python supports: 3.13 gives
+        # 2026.2, the oldest we support; 3.14 gives a current one.
+        python: ["3.13", "3.14"]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - run: pip install pytest-homeassistant-custom-component
       # The frontend integration needs its package; install the version this Home Assistant pins.
       - run: |

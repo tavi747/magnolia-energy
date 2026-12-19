@@ -115,9 +115,13 @@ def _devices(hass: HomeAssistant, entry: ConfigEntry, energy: dict[str, dict[str
     for item in energy.values():
         if item["device_id"]:
             by_device.setdefault(item["device_id"], []).append(item["entity_id"])
+    dev_reg = dr.async_get(hass)
+    own = {device.id for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)}
     result = []
-    for device in dr.async_get(hass).devices.values():
-        if entry.entry_id in device.config_entries or device.disabled_by:
+    for item in dev_reg.devices:
+        # Home Assistant before 2026.9 iterates the device IDs, later ones the devices.
+        device = dev_reg.async_get(item) if isinstance(item, str) else item
+        if device is None or device.id in own or device.disabled_by:
             continue
         name = device.name_by_user or device.name
         if not name:
@@ -290,7 +294,7 @@ class MetersView(_View):
             }
             # Without an entity ID, the meter gets the default one.
             if body.get("object_id") in (None, ""):
-                object_id = default_meter_object_id(hass, source, meter["period"])
+                object_id = default_meter_object_id(hass, entry, source, meter["period"])
             else:
                 object_id = clean_object_id(body.get("object_id"))
                 _check_free(hass, object_id)
@@ -374,7 +378,7 @@ class DefaultObjectIdView(_View):
         if query.get("period") not in PERIODS:
             return _error(HTTPStatus.BAD_REQUEST, "Choose daily, monthly or custom.", "period")
         own = meter_entity_id(hass, query["meter_id"]) if query.get("meter_id") else None
-        return self.json({"object_id": default_meter_object_id(hass, source, query["period"], own)})
+        return self.json({"object_id": default_meter_object_id(hass, entry, source, query["period"], own)})
 
 
 class ResetEntityIdsView(_View):

@@ -76,9 +76,17 @@ def entity_id_taken(hass: HomeAssistant, entity_id: str, own: str | None = None)
 
 
 @callback
-def source_room(hass: HomeAssistant, source: dict[str, Any]) -> str | None:
+def source_device(hass: HomeAssistant, entry: ConfigEntry, source_id: str) -> dr.DeviceEntry | None:
+    """The device of this integration that shows the source's meters, if it has any."""
+    identifier = (DOMAIN, source_id)
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    return next((device for device in devices if identifier in device.identifiers), None)
+
+
+@callback
+def source_room(hass: HomeAssistant, entry: ConfigEntry, source: dict[str, Any]) -> str | None:
     """The name of the source's area: its meters' device's area once it has one."""
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])})
+    device = source_device(hass, entry, source["id"])
     area_id = (device and device.area_id) or source_info(hass, source)["area_id"]
     area = ar.async_get(hass).async_get_area(area_id) if area_id else None
     return area.name if area else None
@@ -86,7 +94,7 @@ def source_room(hass: HomeAssistant, source: dict[str, Any]) -> str | None:
 
 @callback
 def default_meter_object_id(
-    hass: HomeAssistant, source: dict[str, Any], period: str, own: str | None = None
+    hass: HomeAssistant, entry: ConfigEntry, source: dict[str, Any], period: str, own: str | None = None
 ) -> str:
     """The default object ID of a meter of this source: me_{type}_{room}_{device}.
 
@@ -94,7 +102,7 @@ def default_meter_object_id(
     """
     return default_object_id(
         period,
-        source_room(hass, source),
+        source_room(hass, entry, source),
         source_info(hass, source)["name"],
         lambda object_id: entity_id_taken(hass, f"sensor.{object_id}", own),
     )
@@ -119,7 +127,7 @@ def plan_entity_id_reset(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[s
     for meter, source, entity_id in found:
         info = source_info(hass, source)
         names[meter["id"]] = info["name"]
-        items.append((meter["id"], entity_id.removeprefix("sensor."), meter["period"], source_room(hass, source), info["name"]))
+        items.append((meter["id"], entity_id.removeprefix("sensor."), meter["period"], source_room(hass, entry, source), info["name"]))
     plan = plan_default_ids(
         items,
         lambda object_id: f"sensor.{object_id}" not in own and entity_id_taken(hass, f"sensor.{object_id}"),
@@ -192,12 +200,11 @@ def async_sync(
     for source in sources(entry):
         if source["id"] not in with_meters:
             continue
-        identifiers = {(DOMAIN, source["id"])}
-        is_new = dev_reg.async_get_device(identifiers=identifiers) is None
+        is_new = source_device(hass, entry, source["id"]) is None
         info = source_info(hass, source)
         device = dev_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
-            identifiers=identifiers,
+            identifiers={(DOMAIN, source["id"])},
             name=info["name"],
             manufacturer=MANUFACTURER,
             model=MODEL,
@@ -210,7 +217,7 @@ def async_sync(
 
     for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
         if not any(ident[0] == DOMAIN and ident[1] in device_ids for ident in device.identifiers):
-            dev_reg.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
+            dev_reg.async_remove_device(device.id)
 
     wanted: set[str] = set()
     for meter in all_meters:
