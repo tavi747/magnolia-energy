@@ -23,6 +23,10 @@ UNIT_KWH: dict[str, float] = {
 }
 ENERGY_UNITS = frozenset(UNIT_KWH)
 
+# A reading below this share of the last one is a reset; a smaller drop is the
+# source correcting itself. The same limit as Home Assistant's statistics.
+RESET_BELOW = 0.9
+
 
 def reading(value: Any) -> float | None:
     """A sensor state as a number, or None (unavailable, unknown, not a number)."""
@@ -46,8 +50,10 @@ class Accumulator:
     """The energy used in the current cycle, in the meter's unit.
 
     Feed it every reading of the source sensor. Each increase is added. A
-    decrease means the source started again from zero (a reset, or a new
-    device), so the new reading is added whole, as the utility meter does.
+    large drop means the source started again from zero (a reset, or a new
+    device), so the new reading is added whole. A small drop (rounding, or an
+    older reading restored after a restart) is not a reset: it is skipped, and
+    counting goes on once the source is past its highest reading again.
     """
 
     def __init__(self, unit: str | None, value: float = 0.0, last: float | None = None,
@@ -68,6 +74,8 @@ class Accumulator:
         last = self.last
         if last is not None and self.last_unit != unit:
             last = convert(last, self.last_unit, unit)
+        if last is not None and RESET_BELOW * last <= number < last:
+            return False
         self.last, self.last_unit = number, unit
         if last is None:
             return False

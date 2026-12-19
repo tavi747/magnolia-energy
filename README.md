@@ -86,7 +86,7 @@ Each meter is a `sensor` with the energy device class and the `total_increasing`
 
 ### How a meter counts
 
-Every increase of the energy sensor is added. If the sensor drops (it was reset, or replaced), its new reading is added in full, as Home Assistant's utility meter does. `unavailable` and `unknown` readings are skipped. Units are converted when the sensor's unit changes. The meter keeps its total across restarts. If a reset came due while Home Assistant was stopped, it happens at start.
+Every increase of the energy sensor is added. If the sensor drops by more than 10% (it was reset, or replaced), its new reading is added in full. A smaller drop (a rounding correction, or an older reading after a restart) is not a reset: the meter waits until the sensor is past its earlier reading. Home Assistant's statistics use the same limit. `unavailable` and `unknown` readings are skipped. Units are converted when the sensor's unit changes. The meter keeps its total across restarts. If a reset came due while Home Assistant was stopped, it happens at start.
 
 ## Development
 

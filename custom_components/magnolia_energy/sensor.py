@@ -102,6 +102,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         self._cycle_end: datetime | None = None
         self._last_cycle: float | None = None
         self._ready = False
+        # False for a total kept by a version that took small drops for resets.
+        self._drops_checked = True
         self._unsub_source: Any = None
         self._unsub_reset: Any = None
 
@@ -143,6 +145,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 "source_entity": self._source_entity,
                 "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
                 "last_cycle": self._last_cycle,
+                "drops_checked": self._drops_checked,
             }
         )
 
@@ -177,6 +180,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
             if data.get("source_entity") != self._source_entity:
                 self._acc.last = None
             self._last_cycle = data.get("last_cycle")
+            self._drops_checked = bool(data.get("drops_checked"))
             saved_start = _parse(data.get("cycle_start"))
             # A reset was due while Home Assistant was stopped.
             if saved_start is not None and saved_start < start:
@@ -186,6 +190,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         if not data and self._meter["id"] in pending_backfills(self.hass):
             pending_backfills(self.hass).discard(self._meter["id"])
             await self._async_backfill(start)
+        if not self._drops_checked:
+            await self._async_repair(start)
 
     def _source_unit(self) -> str | None:
         state = self.hass.states.get(self._source_entity)
@@ -206,6 +212,26 @@ class MeterSensor(RestoreEntity, SensorEntity):
             self._acc.unit = unit
         self._acc.value += convert(used, unit, self._acc.unit)
         _LOGGER.debug("%s starts at %s %s", self.entity_id, self._acc.value, self._acc.unit)
+
+    async def _async_repair(self, start: datetime) -> None:
+        """Once: take back what small drops of the source added to the total.
+
+        Versions up to 0.1.12 took every drop for a reset and added the whole
+        reading again. A meter never counts more than the recorder has for its
+        cycle, so a higher total is replaced. A lower one is kept: the meter
+        may have been set to start at zero.
+        """
+        # Count up to the source's reading now (or its last one), as the statistics below do.
+        if state := self.hass.states.get(self._source_entity):
+            self._acc.feed(state.state, state.attributes.get("unit_of_measurement"))
+        used = await async_energy_since(self.hass, self._source_entity, start, self._acc.last)
+        if used is None:
+            return  # No statistics: try again at the next start.
+        self._drops_checked = True
+        used = convert(used, self._source_unit() or self._acc.last_unit, self._acc.unit)
+        if self._acc.value > used:
+            _LOGGER.info("%s corrected from %s to %s %s", self.entity_id, self._acc.value, used, self._acc.unit)
+            self._acc.value = used
 
     @callback
     def _follow_source(self) -> None:
