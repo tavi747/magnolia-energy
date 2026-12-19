@@ -54,11 +54,16 @@ class Accumulator:
     device), so the new reading is added whole. A small drop (rounding, or an
     older reading restored after a restart) is not a reset: it is skipped, and
     counting goes on once the source is past its highest reading again.
+
+    With resets=False (a source that never starts again from zero), every
+    drop is skipped that way, like Home Assistant's utility meter with
+    "periodically resetting" off.
     """
 
     def __init__(self, unit: str | None, value: float = 0.0, last: float | None = None,
-                 last_unit: str | None = None) -> None:
+                 last_unit: str | None = None, resets: bool = True) -> None:
         self.unit = unit
+        self.resets = resets
         self.value = value
         # The last source reading, in the source's unit then.
         self.last = last
@@ -74,7 +79,7 @@ class Accumulator:
         last = self.last
         if last is not None and self.last_unit != unit:
             last = convert(last, self.last_unit, unit)
-        if last is not None and RESET_BELOW * last <= number < last:
+        if last is not None and number < last and (not self.resets or number >= RESET_BELOW * last):
             return False
         self.last, self.last_unit = number, unit
         if last is None:

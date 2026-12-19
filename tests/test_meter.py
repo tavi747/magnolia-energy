@@ -84,3 +84,13 @@ def test_convert_leaves_unknown_units_alone():
     assert convert(5, "kWh", "Wh") == 5000
     assert convert(5, "kWh", "kWh") == 5
     assert convert(5, "furlongs", "kWh") == 5
+
+
+def test_a_source_that_does_not_reset_skips_every_drop():
+    acc = Accumulator("kWh", value=2.0, last=500, last_unit="kWh", resets=False)
+    assert acc.feed("0.4", "kWh") is False
+    assert acc.value == pytest.approx(2.0)
+    # Counting goes on once the source is past its last reading again.
+    assert acc.feed("499", "kWh") is False
+    acc.feed("501", "kWh")
+    assert acc.value == pytest.approx(3.0)

@@ -45,11 +45,12 @@ On a device's page, select **Add meter**:
   - **Daily**: at midnight.
   - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too). A new meter starts on your provider's meter reading day (see [Settings](#settings)); until you set it, the list's first choice, **Set provider meter reading day…**, takes you there and back.
   - **Custom**: every *N* days (1 to 366), counted from a date you pick.
+- **The energy sensor can reset** (on by default): for a sensor that starts again from 0, after a reboot or each day, like most smart plugs. A drop to a much lower reading counts as a new start, and the new reading is added. Turned off, every drop is ignored and counting goes on once the sensor is past its last reading again, which protects against a sensor that briefly reports a low value. It is the same as "periodically resetting" in Home Assistant's utility meter.
 - **Count from the start of the current cycle** (on by default): the meter starts with the energy the sensor recorded since the cycle began, from Home Assistant's statistics. Turned off, the meter starts at 0.
 
 <img src="docs/images/meter-form.png" alt="The meter form: name, entity ID, reset period and day, and the current cycle" width="600">
 
-You can change a meter later (name, entity ID, period): its total so far is kept, and the next reset follows the new settings. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
+You can change a meter later (name, entity ID, period, whether the sensor can reset): its total so far is kept, and the next reset follows the new settings. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
 
 ## Settings
 

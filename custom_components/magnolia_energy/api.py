@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from .const import API_BASE, CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, PERIODS
 from .cycle import meter_bounds
 from .meter import ENERGY_UNITS
-from .model import FieldError, clean_name, clean_object_id, clean_period, clean_settings
+from .model import FieldError, clean_name, clean_object_id, clean_period, clean_settings, clean_source_resets
 from .registry import (
     async_apply,
     async_reset_entity_ids,
@@ -291,6 +291,7 @@ class MetersView(_View):
                 "source_id": source_id,
                 "name": clean_name(body.get("name")),
                 **clean_period(body, dt_util.now().date()),
+                "source_resets": clean_source_resets(body),
             }
             # Without an entity ID, the meter gets the default one.
             if body.get("object_id") in (None, ""):
@@ -330,6 +331,7 @@ class MeterView(_View):
                 "source_id": current["source_id"],
                 "name": clean_name(body.get("name", current["name"])),
                 **clean_period({**current, **body}, dt_util.now().date()),
+                "source_resets": clean_source_resets(body, current.get("source_resets", True)),
             }
             new_entity_id = None
             if "object_id" in body:

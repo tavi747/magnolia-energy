@@ -42,3 +42,33 @@ async def test_name_or_entity_id_change_updates_in_place(hass, hass_client, hass
     assert hass.states.get("sensor.fridge_bill") is None
     assert float(hass.states.get("sensor.fridge_hydro").state) == 2.5
     assert er.async_get(hass).async_get("sensor.fridge_hydro").unique_id == f"meter_{meter['id']}"
+
+
+async def test_a_source_that_does_not_reset_skips_drops(hass, hass_client, hass_admin_user, setup):  # noqa: F811
+    _entry, device, _ = setup
+    client = await _client(hass, hass_client, hass_admin_user)
+    energy = {"device_class": "energy", "unit_of_measurement": "kWh", "state_class": "total_increasing"}
+    source = (await (await client.post("/api/magnolia_energy/sources", json={"device_id": device.id, "entity_id": "sensor.fridge_energy"})).json())["source"]
+    meter = (await (await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "Bill", "object_id": "fridge_bill", "period": "daily", "backfill": False})).json())["meter"]
+    assert meter["source_resets"] is True
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.fridge_energy", "102", energy)
+    await hass.async_block_till_done()
+    # On by default: a drop to near zero is a reset, and the new reading counts.
+    hass.states.async_set("sensor.fridge_energy", "1", energy)
+    await hass.async_block_till_done()
+    assert float(hass.states.get("sensor.fridge_bill").state) == 3
+
+    resp = await client.patch(f"/api/magnolia_energy/meters/{meter['id']}", json={"source_resets": False})
+    assert resp.status == 200
+    assert (await resp.json())["meter"]["source_resets"] is False
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.fridge_energy", "0.2", energy)
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.fridge_energy", "1.5", energy)
+    await hass.async_block_till_done()
+    # Off: the drop is skipped, and counting goes on past the last reading.
+    assert float(hass.states.get("sensor.fridge_bill").state) == 3.5
+    # A change of name keeps the option.
+    resp = await client.patch(f"/api/magnolia_energy/meters/{meter['id']}", json={"name": "Hydro"})
+    assert (await resp.json())["meter"]["source_resets"] is False

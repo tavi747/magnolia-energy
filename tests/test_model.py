@@ -10,6 +10,7 @@ from custom_components.magnolia_energy.model import (
     clean_object_id,
     clean_period,
     clean_settings,
+    clean_source_resets,
     default_object_id,
     plan_default_ids,
     slugify,
@@ -186,3 +187,12 @@ def test_plan_default_ids_keeps_a_numbered_default():
 def test_plan_default_ids_drops_a_number_that_is_not_needed():
     items = [("a", "me_energy_daily_kitchen_fridge_3", "daily", "Kitchen", "Fridge")]
     assert plan_default_ids(items) == {"a": "me_energy_daily_kitchen_fridge"}
+
+
+def test_source_resets_is_on_unless_turned_off():
+    assert clean_source_resets({}) is True
+    assert clean_source_resets({}, False) is False
+    assert clean_source_resets({"source_resets": False}) is False
+    with pytest.raises(FieldError) as err:
+        clean_source_resets({"source_resets": "no"})
+    assert err.value.field == "source_resets"
