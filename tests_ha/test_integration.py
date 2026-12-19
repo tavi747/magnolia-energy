@@ -38,6 +38,12 @@ async def setup(hass: HomeAssistant, enable_custom_integrations):
     return entry, device, kitchen
 
 
+def _our_device(hass, entry, source):
+    """The integration's device for this source, or None."""
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    return next((d for d in devices if (DOMAIN, source["id"]) in d.identifiers), None)
+
+
 async def _client(hass, hass_client, hass_admin_user):
     """A client with a token issued now (the clock is moved in these tests)."""
     refresh = await hass.auth.async_create_refresh_token(hass_admin_user, "https://example.com/app")
@@ -58,7 +64,7 @@ async def test_device_meter_counts_and_resets(hass, hass_client, hass_admin_user
     assert resp.status == 200, await resp.text()
     source = (await resp.json())["source"]
     # No meters yet: no device of ours.
-    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])}) is None
+    assert _our_device(hass, entry, source) is None
 
     bad = await client.post("/api/magnolia_energy/meters", json={"source_id": source["id"], "name": "Monthly", "object_id": "x", "period": "monthly", "reset_day": 29})
     assert bad.status == 400 and (await bad.json())["field"] == "reset_day"
@@ -72,7 +78,7 @@ async def test_device_meter_counts_and_resets(hass, hass_client, hass_admin_user
     assert meter["entity_id"] == "sensor.fridge_monthly"
     await hass.async_block_till_done()
 
-    ours = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])})
+    ours = _our_device(hass, entry, source)
     assert ours.name == "Fridge plug" and ours.area_id == kitchen.id
     st = hass.states.get("sensor.fridge_monthly")
     assert st.state == "0.0"
@@ -123,7 +129,7 @@ async def test_device_meter_counts_and_resets(hass, hass_client, hass_admin_user
     await hass.async_block_till_done()
     assert hass.states.get("sensor.fridge_bill") is None
     assert er.async_get(hass).async_get("sensor.fridge_bill") is None
-    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])}) is None
+    assert _our_device(hass, entry, source) is None
 
 
 async def test_entity_only_source_daily_meter_in_wh(hass, hass_client, setup):
@@ -322,7 +328,7 @@ async def test_default_entity_ids(hass, hass_client, hass_admin_user, setup):
 
     # The room follows our device's area once it has one.
     garage = ar.async_get(hass).async_create("Garage")
-    ours = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, source["id"])})
+    ours = _our_device(hass, entry, source)
     dr.async_get(hass).async_update_device(ours.id, area_id=garage.id)
     assert await default("monthly") == "me_energy_monthly_garage_fridge_plug"
 
