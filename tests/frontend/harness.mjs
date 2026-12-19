@@ -156,7 +156,8 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         const src = db.sources.find(s => s.id === body.source_id);
         body = { ...body, object_id:body.object_id || defaultOid(src, body.period) };
         const m = { id:`m${++n}`, source_id:src.id, name:body.name, period:body.period, reset_day:body.reset_day,
-          every_days:body.every_days, start_date:body.start_date, entity_id:`sensor.${body.object_id}` };
+          every_days:body.every_days, start_date:body.start_date, source_resets:body.source_resets,
+          entity_id:`sensor.${body.object_id}` };
         src.meters.push(m); publish();
         return { meter:m };
       }

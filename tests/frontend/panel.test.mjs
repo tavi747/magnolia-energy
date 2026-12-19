@@ -112,7 +112,7 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     const call = (await page.evaluate(() => window.__calls)).find(c => c.path === "magnolia_energy/meters");
-    assert.deepEqual(call.body, { name:"This month", object_id:"fridge_bill", period:"monthly", reset_day:15, source_id:"s1", backfill:true });
+    assert.deepEqual(call.body, { name:"This month", object_id:"fridge_bill", period:"monthly", reset_day:15, source_resets:true, source_id:"s1", backfill:true });
 
     // The meter page: total, cycle progress, tiles and the graph.
     assert.equal(await $(page, ".dtitle h2").innerText(), "This month");
@@ -146,6 +146,7 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     assert.match(await $(page, "#e-every_days").innerText(), /from 1 to 366/);
     await $(page, "#f-days").fill("14");
     await $(page, "#f-backfill").uncheck();
+    await $(page, "#f-resets").uncheck();
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     let call = (await page.evaluate(() => window.__calls)).filter(c => c.path === "magnolia_energy/meters").at(-1);
@@ -153,10 +154,12 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     assert.equal(call.body.every_days, 14);
     assert.match(call.body.start_date, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(call.body.backfill, false);
+    assert.equal(call.body.source_resets, false);
     assert.match(await $(page, ".pline").innerText(), /Day 3 of 14/);
 
     await $(page, '[data-act="edit-meter"]').click();
     assert.equal(await $(page, "#f-oid").inputValue(), "me_energy_custom_laundry_washer");
+    assert.equal(await $(page, "#f-resets").isChecked(), false);
     await $(page, "#f-name").fill("Two weeks");
     // A meter that exists keeps its entity ID, also when its type changes.
     await $(page, '[data-act="period"][data-period="daily"]').click();
@@ -171,7 +174,7 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     call = (await page.evaluate(() => window.__calls)).filter(c => c.method === "PATCH").at(-1);
-    assert.deepEqual(call.body, { name:"Two weeks", object_id:"washer_two_weeks", period:"daily" });
+    assert.deepEqual(call.body, { name:"Two weeks", object_id:"washer_two_weeks", period:"daily", source_resets:false });
     assert.match(await $(page, ".dtitle p").innerText(), /sensor\.washer_two_weeks/);
     assert.match(await $(page, ".pline").innerText(), /h of (23|24|25) h/);
     const ws = (await page.evaluate(() => window.__calls)).filter(c => c.ws).at(-1);

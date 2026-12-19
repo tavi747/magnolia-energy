@@ -97,7 +97,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
         self._attr_unique_id = meter_unique_id(meter["id"])
         self._attr_name = meter["name"]
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, source["id"])})
-        self._acc = Accumulator(None)
+        self._acc = Accumulator(None, resets=meter.get("source_resets", True))
         self._cycle_start: datetime | None = None
         self._cycle_end: datetime | None = None
         self._last_cycle: float | None = None
@@ -176,6 +176,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 float(data.get("value") or 0.0),
                 data.get("last"),
                 data.get("last_unit"),
+                self._meter.get("source_resets", True),
             )
             if data.get("source_entity") != self._source_entity:
                 self._acc.last = None
@@ -280,6 +281,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
             return
         self._meter = meter
         self._attr_name = meter["name"]
+        self._acc.resets = meter.get("source_resets", True)
         if not self._ready or self.hass is None:
             self._source_entity = source_entity
             return

@@ -168,6 +168,16 @@ def plan_default_ids(
     return result
 
 
+def clean_source_resets(data: dict[str, Any], current: bool = True) -> bool:
+    """Whether the meter's source can start again from zero (a reset), as in
+    Home Assistant's utility meter "periodically resetting". On by default."""
+    if "source_resets" not in data:
+        return current
+    if not isinstance(data["source_resets"], bool):
+        raise FieldError("source_resets", "Pick on or off.")
+    return data["source_resets"]
+
+
 def clean_period(data: dict[str, Any], today: date) -> dict[str, Any]:
     """The period settings of a meter: period, and reset_day or every_days and start_date."""
     period = data.get("period")

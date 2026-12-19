@@ -945,6 +945,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
       every_days: m?.every_days || 7,
       start_date: m?.start_date || iso,
       backfill: true,
+      // Whether the energy sensor can start again from zero; on unless turned off.
+      source_resets: m?.source_resets !== false,
       errors: {}, preview:null, saving:false,
     };
     this._render();
@@ -1010,8 +1012,10 @@ class MagnoliaEnergyPanel extends HTMLElement {
             <input id="f-start" class="in" type="date" value="${esc(f.start_date)}" ${inv("start_date")}>${err("start_date")}</div>
         </div>` : ""}
         ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at ${esc(this._midnight)}.</p>` : ""}
-        <div id="preview" class="info" aria-live="polite" style="margin-bottom:${f.meterId ? 0 : 18}px">${this._previewText()}</div>
-        ${f.meterId ? "" : `<label class="cb"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
+        <div id="preview" class="info" aria-live="polite" style="margin-bottom:18px">${this._previewText()}</div>
+        <label class="cb"><input id="f-resets" type="checkbox" ${f.source_resets ? "checked" : ""}>
+          <span><b>The energy sensor can reset</b><span class="hint" style="display:block;margin:2px 0 0">For a sensor that starts again from 0, after a reboot or each day: a drop counts as a new start. Off: drops are ignored, which protects against a sensor that briefly reports a low value.</span></span></label>
+        ${f.meterId ? "" : `<label class="cb" style="margin-top:14px"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
           <span><b>Count from the start of the current cycle</b><span class="hint" style="display:block;margin:2px 0 0">Adds what the energy sensor recorded since then. Off: the meter starts at 0 now.</span></span></label>`}
       </div>`;
     const foot = `${f.meterId ? `<button class="btn danger" data-act="ask-delete-meter">Delete meter</button>` : ""}
@@ -1097,7 +1101,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", reset_day:"f-day", every_days:"f-days", start_date:"f-start" }[first])?.focus();
       return;
     }
-    const body = { name:f.name.trim(), period:f.period };
+    const body = { name:f.name.trim(), period:f.period, source_resets:f.source_resets };
     if (f.objectId) body.object_id = f.objectId;
     if (f.period === "monthly") body.reset_day = Number(f.reset_day);
     if (f.period === "custom") { body.every_days = Number(f.every_days); body.start_date = f.start_date; }
@@ -1593,6 +1597,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }
     if (t.id === "f-start") { f.start_date = t.value; this._preview(); }
     if (t.id === "f-backfill") f.backfill = t.checked;
+    if (t.id === "f-resets") f.source_resets = t.checked;
   }
 
   _refreshOid() {
