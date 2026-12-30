@@ -332,6 +332,42 @@ test("on a phone below a top inset, the header and the Add device button stay pu
   } finally { await browser.close(); }
 });
 
+for (const narrow of [false, true]) {
+  test(`the sidebar list stays where it was scrolled when something in it is opened${narrow ? ", on a phone too" : ""}`, async () => {
+    const sensors = Array.from({ length:14 }, (_, i) => ({ entity_id:`sensor.plug_${i}`, name:`Plug ${String(i).padStart(2, "0")}`, value:i }));
+    const { browser, page, errors } = await open({ narrow, width:narrow ? 390 : 1100, height:560, sensors });
+    try {
+      for (const s of sensors) {
+        await $(page, '[data-act="add"]').first().click();
+        await $(page, '[data-act="add-mode"][data-mode="entity"]').click();
+        await $(page, "#aq").fill(s.name);
+        await $(page, '#addList [data-act="add-entity"]').first().click();
+        await $(page, '[data-act="save-source"]').click(); await page.waitForTimeout(50);
+        if (s === sensors.at(-1)) {
+          await $(page, '.dact [data-act="add-meter"]').click();
+          await $(page, '[data-act="period"][data-period="daily"]').click();
+          await $(page, "#f-name").fill("Plug daily");
+          await $(page, '[data-act="save-meter"]').click(); await page.waitForTimeout(50);
+        }
+        if (narrow) await $(page, '[data-act="back"]').click();
+      }
+      const list = $(page, "#railList");
+      const top = () => list.evaluate(e => e.scrollTop);
+      await list.evaluate(e => { e.scrollTop = e.scrollHeight; });
+      const before = await top();
+      assert.ok(before > 100);
+      for (const sel of ['[data-act="meter"]', '[data-act="source"]']) {
+        const item = $(page, `#railList ${sel}`).last();
+        await item.click(); await page.waitForTimeout(50);
+        if (narrow) await $(page, '[data-act="back"]').click();
+        else assert.equal(await item.getAttribute("aria-current"), "true");
+        assert.equal(await top(), before);
+      }
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+}
+
 test("on a desktop the list and the page each scroll under fixed bars", async () => {
   const { browser, page, errors } = await open({ width:1100, height:560 });
   try {
