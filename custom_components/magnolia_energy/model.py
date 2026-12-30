@@ -13,9 +13,11 @@ import unicodedata
 
 from .const import (
     MAX_CUSTOM_DAYS,
+    MAX_CUSTOM_MONTHS,
     MAX_NAME_LENGTH,
     MAX_RESET_DAY,
     MIN_CUSTOM_DAYS,
+    MIN_CUSTOM_MONTHS,
     MIN_RESET_DAY,
     PERIOD_CUSTOM,
     PERIOD_DAILY,
@@ -168,18 +170,32 @@ def plan_default_ids(
     return result
 
 
-def clean_source_resets(data: dict[str, Any], current: bool = True) -> bool:
-    """Whether the meter's source can start again from zero (a reset), as in
-    Home Assistant's utility meter "periodically resetting". On by default."""
-    if "source_resets" not in data:
-        return current
-    if not isinstance(data["source_resets"], bool):
-        raise FieldError("source_resets", "Pick on or off.")
-    return data["source_resets"]
+# How the meter's source counts, and what holds until it is changed:
+# source_resets: it can start again from zero (a reset), as in Home Assistant's
+#   utility meter "periodically resetting". Not used by net and delta meters.
+# source_net: it goes down as well as up ("net consumption").
+# source_delta: each reading is the energy since the one before ("delta values").
+SOURCE_FLAGS: dict[str, bool] = {"source_resets": True, "source_net": False, "source_delta": False}
+
+
+def clean_source_flags(data: dict[str, Any], current: dict[str, Any] | None = None) -> dict[str, bool]:
+    """The source flags of a meter, with those given in `data` changed."""
+    result = {}
+    for key, default in SOURCE_FLAGS.items():
+        value = data[key] if key in data else (current or {}).get(key, default)
+        if not isinstance(value, bool):
+            raise FieldError(key, "Pick on or off.")
+        result[key] = value
+    return result
 
 
 def clean_period(data: dict[str, Any], today: date) -> dict[str, Any]:
-    """The period settings of a meter: period, and reset_day or every_days and start_date."""
+    """The period settings of a meter: period, and reset_day, or start_date
+    with every_days or every_months.
+
+    every_unit ("days" or "months") says which of the two counts when both are
+    given; it is not saved, since only one of them is.
+    """
     period = data.get("period")
     if period not in PERIODS:
         raise FieldError("period", "Choose daily, monthly or custom.")
@@ -187,7 +203,15 @@ def clean_period(data: dict[str, Any], today: date) -> dict[str, Any]:
     if period == PERIOD_MONTHLY:
         result["reset_day"] = _int(data, "reset_day", MIN_RESET_DAY, MAX_RESET_DAY, "The reset day")
     elif period == PERIOD_CUSTOM:
-        result["every_days"] = _int(data, "every_days", MIN_CUSTOM_DAYS, MAX_CUSTOM_DAYS, "The number of days")
+        unit = data.get("every_unit") or ("months" if data.get("every_months") is not None else "days")
+        if unit == "months":
+            result["every_months"] = _int(
+                data, "every_months", MIN_CUSTOM_MONTHS, MAX_CUSTOM_MONTHS, "The number of months"
+            )
+        elif unit == "days":
+            result["every_days"] = _int(data, "every_days", MIN_CUSTOM_DAYS, MAX_CUSTOM_DAYS, "The number of days")
+        else:
+            raise FieldError("every_unit", "Choose days or months.")
         start = data.get("start_date") or today.isoformat()
         try:
             result["start_date"] = date.fromisoformat(str(start)).isoformat()

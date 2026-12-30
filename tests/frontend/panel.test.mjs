@@ -112,7 +112,7 @@ test("the meter form: name, entity ID, monthly reset day up to the 28th, then th
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     const call = (await page.evaluate(() => window.__calls)).find(c => c.path === "magnolia_energy/meters");
-    assert.deepEqual(call.body, { name:"This month", object_id:"fridge_bill", period:"monthly", reset_day:15, source_resets:true, source_id:"s1", backfill:true });
+    assert.deepEqual(call.body, { name:"This month", object_id:"fridge_bill", period:"monthly", reset_day:15, source_resets:true, source_net:false, source_delta:false, source_id:"s1", backfill:true });
 
     // The meter page: total, cycle progress, tiles and the graph.
     assert.equal(await $(page, ".dtitle h2").innerText(), "This month");
@@ -174,7 +174,7 @@ test("custom and daily meters; editing renames the entity; deleting returns to t
     await $(page, '[data-act="save-meter"]').click();
     await page.waitForTimeout(150);
     call = (await page.evaluate(() => window.__calls)).filter(c => c.method === "PATCH").at(-1);
-    assert.deepEqual(call.body, { name:"Two weeks", object_id:"washer_two_weeks", period:"daily", source_resets:false });
+    assert.deepEqual(call.body, { name:"Two weeks", object_id:"washer_two_weeks", period:"daily", source_resets:false, source_net:false, source_delta:false });
     assert.match(await $(page, ".dtitle p").innerText(), /sensor\.washer_two_weeks/);
     assert.match(await $(page, ".pline").innerText(), /h of (23|24|25) h/);
     const ws = (await page.evaluate(() => window.__calls)).filter(c => c.ws).at(-1);
@@ -670,6 +670,82 @@ test("saving a meter goes back to its page without waiting for the full refresh"
     // The refresh behind it lands later and changes nothing on the page.
     await page.waitForTimeout(3100);
     assert.equal(await $(page, ".dtitle h2").innerText(), "Kitchen today");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("a net meter every few months; a day below zero hangs under the zero line", async () => {
+  const { browser, page, errors } = await open({ values:{ "sensor.grid_net":"-3.5" }, change:i => i % 2 ? -4 : 2.5 });
+  try {
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Net");
+    await $(page, "#f-oid").fill("grid_net");
+    await $(page, '[data-act="period"][data-period="custom"]').click();
+    await $(page, "#f-unit").selectOption("months");
+    assert.equal(await $(page, "#f-days").inputValue(), "3");
+    await $(page, "#f-days").fill("13");
+    await $(page, '[data-act="save-meter"]').click();
+    assert.match(await $(page, "#e-every_months").innerText(), /months from 1 to 12/);
+    await $(page, "#f-days").fill("2");
+    // Whether the sensor can reset means nothing for a net or delta sensor.
+    await $(page, "#f-net").check();
+    assert.equal(await $(page, "#f-resets").count(), 0);
+    // What was typed is kept when the fields change.
+    assert.equal(await $(page, "#f-name").inputValue(), "Net");
+    assert.equal(await $(page, "#f-days").inputValue(), "2");
+    await shot(page, "meter-form-net");
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    const call = (await page.evaluate(() => window.__calls)).filter(c => c.path === "magnolia_energy/meters").at(-1);
+    assert.equal(call.body.every_unit, "months");
+    assert.equal(call.body.every_months, 2);
+    assert.equal("every_days" in call.body, false);
+    assert.equal(call.body.source_net, true);
+    assert.match(await $(page, ".since").innerText(), /Every 2 months, counted from/);
+    assert.match(await $(page, ".big").innerText(), /-3\.50/);
+
+    await $(page, '[data-act="chart-view"][data-view="bars"]').click();
+    await page.waitForTimeout(100);
+    const box = async sel => $(page, sel).evaluate(el => { const b = el.getBBox(); return [b.y, b.y + b.height]; });
+    const [zero] = await box("#chart .base");
+    const [up, down] = [await box('#chart .bar[data-i="0"]'), await box('#chart .bar[data-i="1"]')];
+    assert.ok(up[0] < zero && Math.abs(up[1] - zero) < 1, `${up} above ${zero}`);
+    assert.ok(down[1] > zero && Math.abs(down[0] - zero) < 1, `${down} below ${zero}`);
+    await shot(page, "meter-net");
+
+    await $(page, '[data-act="edit-meter"]').click();
+    assert.equal(await $(page, "#f-net").isChecked(), true);
+    assert.equal(await $(page, "#f-unit").inputValue(), "months");
+    assert.equal(await $(page, "#f-days").inputValue(), "2");
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test("a delta meter graphs its own statistics unless the sensor has a last_reset", async () => {
+  const { browser, page, errors } = await open();
+  try {
+    const stats = async () => (await page.evaluate(() => window.__calls)).filter(c => c.ws).at(-1).ws.statistic_ids;
+    await addDevice(page, "Fridge");
+    await $(page, '.dact [data-act="add-meter"]').click();
+    await $(page, "#f-name").fill("Today");
+    await $(page, "#f-oid").fill("fridge_today");
+    await $(page, '[data-act="period"][data-period="daily"]').click();
+    assert.equal(await $(page, "#f-backfill").count(), 1);
+    await $(page, "#f-delta").check();
+    assert.equal(await $(page, "#f-backfill").count(), 0);
+    assert.match(await $(page, "main").innerText(), /starts at 0 now/);
+    await $(page, '[data-act="save-meter"]').click();
+    await page.waitForTimeout(200);
+    assert.deepEqual(await stats(), ["sensor.fridge_today"]);
+    assert.match(await $(page, ".cnote").innerText(), /sensor\.fridge_today/);
+    await page.evaluate(() => {
+      const st = window.__hass.states["sensor.fridge_energy"];
+      window.__hass = { ...window.__hass, states:{ ...window.__hass.states, "sensor.fridge_energy":{ ...st, attributes:{ ...st.attributes, last_reset:"2026-12-30T00:00:00-05:00" } } } };
+      document.querySelector("magnolia-energy-panel").hass = window.__hass;
+    });
+    await page.waitForTimeout(700);
+    assert.deepEqual(await stats(), ["sensor.fridge_energy"]);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

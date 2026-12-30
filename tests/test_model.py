@@ -10,7 +10,7 @@ from custom_components.magnolia_energy.model import (
     clean_object_id,
     clean_period,
     clean_settings,
-    clean_source_resets,
+    clean_source_flags,
     default_object_id,
     plan_default_ids,
     slugify,
@@ -189,10 +189,27 @@ def test_plan_default_ids_drops_a_number_that_is_not_needed():
     assert plan_default_ids(items) == {"a": "me_energy_daily_kitchen_fridge"}
 
 
-def test_source_resets_is_on_unless_turned_off():
-    assert clean_source_resets({}) is True
-    assert clean_source_resets({}, False) is False
-    assert clean_source_resets({"source_resets": False}) is False
-    with pytest.raises(FieldError) as err:
-        clean_source_resets({"source_resets": "no"})
-    assert err.value.field == "source_resets"
+def test_source_flags_keep_their_value_unless_given():
+    defaults = {"source_resets": True, "source_net": False, "source_delta": False}
+    assert clean_source_flags({}) == defaults
+    # A meter saved before the net and delta flags existed.
+    assert clean_source_flags({"source_net": True}, {"source_resets": False}) == {
+        "source_resets": False, "source_net": True, "source_delta": False}
+    for key in defaults:
+        with pytest.raises(FieldError) as err:
+            clean_source_flags({key: "no"})
+        assert err.value.field == key
+
+
+def test_custom_months():
+    today = date(2026, 12, 30)
+    months = {"period": "custom", "every_months": 3, "start_date": "2026-12-01"}
+    assert clean_period(months, today) == months
+    # A change from months to days, on top of the saved meter; and back.
+    days = clean_period({**months, "every_unit": "days", "every_days": 10}, today)
+    assert days == {"period": "custom", "every_days": 10, "start_date": "2026-12-01"}
+    assert clean_period({**days, "every_unit": "months", "every_months": "3"}, today) == months
+    for bad, field in (({"every_months": 13}, "every_months"), ({"every_months": 0}, "every_months"), ({"every_unit": "weeks"}, "every_unit")):
+        with pytest.raises(FieldError) as err:
+            clean_period({**months, **bad}, today)
+        assert err.value.field == field

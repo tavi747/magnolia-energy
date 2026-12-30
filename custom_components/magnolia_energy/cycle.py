@@ -7,6 +7,7 @@ local midnight.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date, datetime, time, timedelta, tzinfo
 
 from .const import MAX_RESET_DAY, MIN_RESET_DAY, PERIOD_CUSTOM, PERIOD_DAILY, PERIOD_MONTHLY
@@ -17,8 +18,9 @@ def _midnight(day: date, tz: tzinfo) -> datetime:
 
 
 def _add_months(day: date, months: int) -> date:
-    index = day.year * 12 + (day.month - 1) + months
-    return day.replace(year=index // 12, month=index % 12 + 1)
+    """The same day `months` later; the month's last day when it is shorter."""
+    year, month = divmod(day.year * 12 + (day.month - 1) + months, 12)
+    return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
 
 
 def cycle_bounds(
@@ -27,13 +29,16 @@ def cycle_bounds(
     *,
     reset_day: int = 1,
     every_days: int = 1,
+    every_months: int | None = None,
     start_date: date | None = None,
 ) -> tuple[datetime, datetime]:
     """Return (start, end) of the cycle that holds `now`, in now's time zone.
 
     - daily: from today's midnight to tomorrow's.
     - monthly: from the last `reset_day` of a month (1 to 28) to the next one.
-    - custom: every `every_days` days, counted from `start_date` (today if missing).
+    - custom: every `every_days` days, counted from `start_date` (today if missing),
+      or every `every_months` months when given, on the start date's day (or a
+      shorter month's last day).
     """
     tz = now.tzinfo
     if tz is None:
@@ -51,8 +56,19 @@ def cycle_bounds(
         return _midnight(start, tz), _midnight(_add_months(start, 1), tz)
 
     if period == PERIOD_CUSTOM:
-        days = max(int(every_days), 1)
         anchor = start_date or today
+        if every_months:
+            months = max(int(every_months), 1)
+            # Counted from the start date each time, so a 31st stays a 31st after a short month.
+            passed = (today.year - anchor.year) * 12 + today.month - anchor.month
+            if today < _add_months(anchor, passed):
+                passed -= 1
+            first = passed // months * months
+            return (
+                _midnight(_add_months(anchor, first), tz),
+                _midnight(_add_months(anchor, first + months), tz),
+            )
+        days = max(int(every_days), 1)
         cycles = (today - anchor).days // days
         start = anchor + timedelta(days=cycles * days)
         return _midnight(start, tz), _midnight(start + timedelta(days=days), tz)
@@ -68,5 +84,6 @@ def meter_bounds(now: datetime, meter: dict) -> tuple[datetime, datetime]:
         meter["period"],
         reset_day=meter.get("reset_day") or 1,
         every_days=meter.get("every_days") or 1,
+        every_months=meter.get("every_months"),
         start_date=date.fromisoformat(start_date) if start_date else None,
     )

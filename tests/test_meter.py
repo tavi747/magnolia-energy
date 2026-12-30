@@ -94,3 +94,52 @@ def test_a_source_that_does_not_reset_skips_every_drop():
     assert acc.feed("499", "kWh") is False
     acc.feed("501", "kWh")
     assert acc.value == pytest.approx(3.0)
+
+
+def test_a_net_source_takes_drops_off_the_total():
+    acc = Accumulator("kWh", last=100, last_unit="kWh", net=True)
+    acc.feed("101", "kWh")
+    acc.feed("100.5", "kWh")
+    assert acc.value == pytest.approx(0.5)
+    # Below zero, and a drop of more than a tenth: still no reset.
+    acc.feed("50", "kWh")
+    assert acc.value == pytest.approx(-50)
+    acc.feed("-1", "kWh")
+    assert acc.value == pytest.approx(-101)
+
+
+def test_a_net_source_is_reset_when_its_last_reset_changes():
+    acc = Accumulator("kWh", net=True)
+    acc.prime("8", "kWh", "monday")
+    acc.feed("9", "kWh", "monday")
+    assert acc.value == pytest.approx(1)
+    acc.feed("-0.5", "kWh", "tuesday")
+    assert acc.value == pytest.approx(0.5)
+
+
+def test_a_delta_source_adds_every_reading():
+    acc = Accumulator("kWh", delta=True)
+    acc.prime("0.4", "kWh")
+    assert acc.value == 0
+    # The reading it started from again, as after a restart.
+    assert acc.feed("0.4", "kWh") is False
+    for value in ("0.3", "unavailable", "0", "0.3", "-0.2", "0.5"):
+        acc.feed(value, "kWh")
+    assert acc.value == pytest.approx(1.1)
+    acc.feed("200", "Wh")
+    assert acc.value == pytest.approx(1.3)
+
+
+def test_a_delta_source_with_last_reset_counts_equal_readings():
+    acc = Accumulator("kWh", delta=True)
+    assert acc.feed("0.4", "kWh", "10:00") is True
+    assert acc.feed("0.4", "kWh", "10:00") is False
+    assert acc.feed("0.4", "kWh", "11:00") is True
+    assert acc.value == pytest.approx(0.8)
+
+
+def test_a_net_delta_source_adds_negative_readings():
+    acc = Accumulator("kWh", delta=True, net=True)
+    for value in ("0.4", "-1"):
+        acc.feed(value, "kWh")
+    assert acc.value == pytest.approx(-0.6)
