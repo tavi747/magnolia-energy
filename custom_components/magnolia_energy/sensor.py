@@ -22,7 +22,7 @@ from homeassistant.helpers.event import async_track_point_in_time, async_track_s
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, PERIOD_CUSTOM, PERIOD_MONTHLY, SIGNAL_SYNC
+from .const import DOMAIN, PERIOD_CUSTOM, PERIOD_MONTHLY, SIGNAL_SOURCE_RENAMED, SIGNAL_SYNC
 from .cycle import meter_bounds
 from .meter import Accumulator, convert
 from .model import SOURCE_FLAGS
@@ -64,8 +64,14 @@ async def async_setup_entry(
         if new:
             async_add_entities(new)
 
+    @callback
+    def _renamed(old: str, new: str) -> None:
+        for entity in entities.values():
+            entity.source_renamed(old, new)
+
     _sync()
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_SYNC, _sync))
+    entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_SOURCE_RENAMED, _renamed))
 
 
 @dataclass
@@ -107,6 +113,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         self._cycle_start: datetime | None = None
         self._cycle_end: datetime | None = None
         self._last_cycle: float | None = None
+        # When counting began, for a meter that started at zero partway through its cycle.
+        self._counted_from: datetime | None = None
         self._ready = False
         # False for a total kept by a version that took small drops for resets.
         self._drops_checked = True
@@ -148,6 +156,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
             "source_entity": self._source_entity,
             "period": meter["period"],
             "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
+            "counted_from": self._first_counted(),
             "next_reset": self._cycle_end.isoformat() if self._cycle_end else None,
             "last_cycle": None if self._last_cycle is None else round(self._last_cycle, 6),
         }
@@ -158,6 +167,11 @@ class MeterSensor(RestoreEntity, SensorEntity):
             attrs[key] = meter[key]
             attrs["start_date"] = meter["start_date"]
         return attrs
+
+    def _first_counted(self) -> str | None:
+        """Since when the total counts: the cycle's start, or later in a meter's first cycle."""
+        times = [time for time in (self._cycle_start, self._counted_from) if time]
+        return dt_util.as_local(max(times)).isoformat() if times else None
 
     @property
     def extra_restore_state_data(self) -> MeterData:
@@ -171,6 +185,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 "source_entity": self._source_entity,
                 "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
                 "last_cycle": self._last_cycle,
+                "counted_from": self._counted_from.isoformat() if self._counted_from else None,
                 "drops_checked": self._drops_checked,
             }
         )
@@ -209,10 +224,14 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 self._acc.forget()
             self._last_cycle = data.get("last_cycle")
             self._drops_checked = bool(data.get("drops_checked"))
+            self._counted_from = _parse(data.get("counted_from"))
             saved_start = _parse(data.get("cycle_start"))
             # A reset was due while Home Assistant was stopped.
             if saved_start is not None and saved_start < start:
                 self._last_cycle = self._acc.reset()
+                self._counted_from = None
+        else:
+            self._counted_from = dt_util.now()
         self._cycle_start, self._cycle_end = start, end
         self._baseline()
         if not data and self._meter["id"] in pending_backfills(self.hass):
@@ -238,7 +257,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
 
     async def _async_used(self, start: datetime, last: float | None = None) -> float | None:
         return await async_energy_since(
-            self.hass, self._source_entity, start, last, self._acc.net, self._acc.delta
+            self.hass, self._source_entity, start, last, self._acc.net, self._acc.delta, self._acc.resets
         )
 
     async def _async_backfill(self, start: datetime) -> None:
@@ -250,6 +269,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
         if self._acc.unit is None:
             self._acc.unit = unit
         self._acc.value += convert(used, unit, self._acc.unit)
+        self._counted_from = None
         _LOGGER.debug("%s starts at %s %s", self.entity_id, self._acc.value, self._acc.unit)
 
     async def _async_repair(self, start: datetime) -> None:
@@ -301,11 +321,22 @@ class MeterSensor(RestoreEntity, SensorEntity):
         """The cycle ended: start the next one at zero."""
         self._unsub_reset = None
         self._last_cycle = self._acc.reset()
+        self._counted_from = None
         self._cycle_start, self._cycle_end = meter_bounds(dt_util.now(), self._meter)
         self._schedule_reset()
         self.async_write_ha_state()
 
     # ----- settings changed in the panel -----
+
+    @callback
+    def source_renamed(self, old: str, new: str) -> None:
+        """The source is the same sensor under another entity ID: count on from its last reading."""
+        if self._source_entity != old:
+            return
+        self._source_entity = new
+        if self._unsub_source:
+            self._follow_source()
+            self.async_write_ha_state()
 
     @callback
     def apply(self, meter: dict[str, Any], source_entity: str) -> None:
@@ -319,6 +350,9 @@ class MeterSensor(RestoreEntity, SensorEntity):
         """
         if meter == self._meter and source_entity == self._source_entity:
             return
+        if any(meter.get(key) != self._meter.get(key) for key in ("period", "every_days", "every_months")):
+            # The last cycle was of another length: last month's total is not yesterday's.
+            self._last_cycle = None
         self._meter = meter
         self._attr_name = meter["name"]
         counting = self._counting()
@@ -350,5 +384,6 @@ class MeterSensor(RestoreEntity, SensorEntity):
             self._acc.unit = unit
         # Readings that came in while the recorder was read are on top of `used`.
         self._acc.value = convert(used, unit, self._acc.unit) + (self._acc.value - before)
+        self._counted_from = None
         _LOGGER.debug("%s counted again from %s: %s %s", self.entity_id, start, self._acc.value, self._acc.unit)
         self.async_write_ha_state()

@@ -45,7 +45,11 @@ MIN_CUSTOM_MONTHS: Final = 1
 MAX_CUSTOM_MONTHS: Final = 12
 
 MAX_NAME_LENGTH: Final = 100
+# Home Assistant's limit for an entity ID (255), without "sensor.".
+MAX_OBJECT_ID_LENGTH: Final = 248
 
 # Sent after the sources or meters changed: the sensor platform adds, updates
 # and removes its meter entities to match.
 SIGNAL_SYNC: Final = f"{DOMAIN}_sync"
+# Sent with the old and the new entity ID when a source's sensor is renamed.
+SIGNAL_SOURCE_RENAMED: Final = f"{DOMAIN}_source_renamed"

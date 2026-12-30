@@ -15,6 +15,7 @@ from .const import (
     MAX_CUSTOM_DAYS,
     MAX_CUSTOM_MONTHS,
     MAX_NAME_LENGTH,
+    MAX_OBJECT_ID_LENGTH,
     MAX_RESET_DAY,
     MIN_CUSTOM_DAYS,
     MIN_CUSTOM_MONTHS,
@@ -73,6 +74,8 @@ def clean_object_id(value: Any) -> str:
         object_id = object_id[len("sensor."):]
     if not object_id:
         raise FieldError("object_id", "Enter an entity ID.")
+    if len(object_id) > MAX_OBJECT_ID_LENGTH:
+        raise FieldError("object_id", f"Use at most {MAX_OBJECT_ID_LENGTH} characters.")
     if not OBJECT_ID_RE.match(object_id):
         raise FieldError(
             "object_id",
@@ -125,7 +128,8 @@ def default_object_id(
     if device_slug == room_slug:
         device_slug = ""
     parts = [DEFAULT_ID_PREFIX, DEFAULT_ID_TYPES.get(period, DEFAULT_ID_TYPES[PERIOD_MONTHLY]), room_slug, device_slug]
-    base = "_".join(part for part in parts if part)
+    # Room is left for a number.
+    base = "_".join(part for part in parts if part)[: MAX_OBJECT_ID_LENGTH - 8].rstrip("_")
     object_id, number = base, 2
     while taken(object_id):
         object_id, number = f"{base}_{number}", number + 1
