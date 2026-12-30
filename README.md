@@ -53,7 +53,7 @@ Select **Add device** and pick either of these:
 
 <img src="docs/images/add-device.png" alt="The Add device page: the devices in Home Assistant by area, each with its number of energy sensors">
 
-An energy sensor is any sensor with the energy device class or an energy unit (Wh, kWh, MWh, J, …) like the ones the Energy dashboard uses. Most count up; for one that also goes down or reports deltas, see [Add a meter](#add-a-meter).
+An energy sensor is any sensor with the energy device class, or with an energy unit (Wh, kWh, MWh, J, cal, …) and no device class, like the ones the Energy dashboard uses. Most count up; for one that also goes down or reports deltas, see [Add a meter](#add-a-meter).
 
 If a device has no energy sensor, search for the one that measures it:
 
@@ -61,7 +61,7 @@ If a device has no energy sensor, search for the one that measures it:
 
 The list in the panel groups the devices by area, with each device's meters under it. The area is the device's area in Home Assistant (for an energy sensor alone, the sensor's area). Select an area's name, or the arrow next to a device, to fold it; the panel remembers what you folded.
 
-A device's page shows the sensor it counts and all its meters, each with its total and how far its cycle is. **Change** picks another energy sensor: the meters keep their totals and count the new one from then on.
+A device's page shows the sensor it counts and all its meters, each with its total and how far its cycle is. **Change** picks another energy sensor: the meters keep their totals and count the new one from then on. This also works when the device was replaced or removed from Home Assistant. When you rename the energy sensor in Home Assistant, its meters follow it.
 
 <img src="docs/images/device-page.png" alt="The page of a fridge with three meters: today, this month and this season, each with its total and a progress bar">
 
@@ -106,20 +106,22 @@ The meter shows as "*device* *name*" in Home Assistant. Its default entity ID is
 - the room (the device's area), left out when it has none;
 - the device's name, without the room when the name already has it ("Bedroom North AC" in Bedroom North gives `ac`).
 
+Names in other alphabets are turned into Latin letters.
+
 When another entity has that ID, `_2`, `_3`, … is added. You can type your own ID instead; one that another entity uses is refused. The two buttons on the right of the field reset it to the default and copy it.
 
 ### Change or delete a meter
 
-You can change a meter later with **Edit** on its page (name, entity ID, period, how its sensor counts), and the next reset follows the new settings. Its total so far is kept, except when the current cycle now starts at another time, or you turn net consumption or delta values on or off: the cycle is then counted again from Home Assistant's statistics, when it has them. Changing the period or name never renames the entity. If you change its ID, Home Assistant moves its history to the new ID; dashboards and automations that use the old one need updating.
+You can change a meter later with **Edit** on its page (name, entity ID, period, how its sensor counts), and the next reset follows the new settings. Its total so far is kept, except when the current cycle now starts at another time, or you turn net consumption or delta values on or off: the cycle is then counted again from Home Assistant's statistics, when it has them. The **last cycle** is cleared when the type or length of the cycle changes. Changing the period or name never renames the entity. If you change its ID, Home Assistant moves its history to the new ID; dashboards and automations that use the old one need updating.
 
 Deleting a meter removes its entity; its recorded history stays in Home Assistant.
 
 ## The meter page
 
-- **Total this cycle**, and since when.
+- **Total this cycle**, and since when: the start of the cycle, or later in the first cycle of a meter that started at 0. The average and the pace use the same start.
 - **How far the cycle is**: day *X* of *Y* (hours for a daily meter), and when it resets next.
 - **Average per day** (per hour for a daily meter), **on pace for** the cycle at the current rate, and the **last cycle**'s total.
-- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics (for delta values without a `last_reset`, from the meter's own). The part of the cycle still to come is shaded.
+- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week, from the cycle's first day (longer cycles), from the energy sensor's recorded statistics (for delta values without a `last_reset`, from the meter's own). The part of the cycle still to come is shaded.
 
 A daily meter shows the energy per hour:
 
@@ -171,6 +173,7 @@ Each meter is a `sensor` with the energy device class and the `total_increasing`
 | `reset_day` | Monthly meters: the day of the month it resets |
 | `every_days` or `every_months`, `start_date` | Custom meters: the cycle length and the date it counts from |
 | `cycle_start`, `next_reset` | The current cycle |
+| `counted_from` | Since when the total counts: the start of the cycle, or later in the first cycle of a meter that started at 0 |
 | `last_cycle` | The total of the cycle before |
 
 ### How a meter counts
