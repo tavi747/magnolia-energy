@@ -668,19 +668,25 @@ class MagnoliaEnergyPanel extends HTMLElement {
   // ----- rendering -----
 
   _render() {
+    // On a phone the sidebar is hidden while a page is open, and some browsers then forget
+    // where its list was scrolled: note it while it shows, put it back when it returns.
+    let list = this.shadowRoot.getElementById("railList");
+    if (list?.clientHeight) this._railTop = list.scrollTop;
     this._layout();
     this._applyAccent();
     this._renderRail();
+    list = this.shadowRoot.getElementById("railList");
+    if (list.clientHeight && list.scrollTop !== this._railTop) list.scrollTop = this._railTop || 0;
     this._renderDetail();
     this._snapshot();
   }
 
+  // Changes only what differs, so the list stays where it was scrolled.
   _renderRail(listOnly = false) {
     const rail = this.shadowRoot.getElementById("rail");
     if (!listOnly || !rail.querySelector("#railList")) {
       const n = this._sources().length, m = this._sources().reduce((a, s) => a + s.meters.length, 0);
-      const focused = this.shadowRoot.activeElement?.id === "q";
-      rail.innerHTML = `
+      patchHtml(rail, `
         <div class="rhead">
           <div class="brand">
             ${this._wrap.hasAttribute("data-narrow") ? `<button class="iconbtn" data-act="menu" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
@@ -690,12 +696,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
           </div>
           <div class="search">${icon("search")}<input id="q" class="in" type="search" placeholder="Search devices and meters" aria-label="Search devices and meters" value="${esc(this.S.q)}" autocomplete="off"></div>
         </div>
-        <nav class="scroll" id="railList" aria-label="Devices and meters"></nav>
-        <div class="rfoot"><button class="btn primary" data-act="add">${icon("plus")}Add device</button></div>`;
-      if (focused) rail.querySelector("#q").focus();
-    }
-    const list = rail.querySelector("#railList");
-    if (listOnly) patchHtml(list, this._railList()); else list.innerHTML = this._railList();
+        <nav class="scroll" id="railList" aria-label="Devices and meters">${this._railList()}</nav>
+        <div class="rfoot"><button class="btn primary" data-act="add">${icon("plus")}Add device</button></div>`);
+    } else patchHtml(rail.querySelector("#railList"), this._railList());
   }
 
   _railList() {
