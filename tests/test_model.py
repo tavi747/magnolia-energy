@@ -213,3 +213,14 @@ def test_custom_months():
         with pytest.raises(FieldError) as err:
             clean_period({**months, **bad}, today)
         assert err.value.field == field
+
+
+def test_long_object_ids():
+    import pytest
+
+    from custom_components.magnolia_energy.model import FieldError, clean_object_id, default_object_id
+
+    assert clean_object_id("a" * 248) == "a" * 248
+    with pytest.raises(FieldError):
+        clean_object_id("a" * 249)
+    assert len(default_object_id("daily", "r" * 200, "d" * 200, lambda o: not o.endswith("_12"))) <= 248

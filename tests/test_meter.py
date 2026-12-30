@@ -143,3 +143,12 @@ def test_a_net_delta_source_adds_negative_readings():
     for value in ("0.4", "-1"):
         acc.feed(value, "kWh")
     assert acc.value == pytest.approx(-0.6)
+
+
+def test_calories():
+    import pytest
+
+    from custom_components.magnolia_energy.meter import convert
+
+    assert convert(1000, "kcal", "kWh") == pytest.approx(1.16222, abs=1e-5)
+    assert convert(1, "Gcal", "kWh") == pytest.approx(1162.22, abs=0.01)

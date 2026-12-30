@@ -7,14 +7,16 @@ device of this integration once it has a meter, with its meters as sensors.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.util import slugify
 
-from .const import CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SYNC
+from .const import CONF_METERS, CONF_SETTINGS, CONF_SOURCES, DOMAIN, MANUFACTURER, MODEL, SIGNAL_SOURCE_RENAMED, SIGNAL_SYNC
 from .model import clean_settings, default_object_id, plan_default_ids
 
 
@@ -40,8 +42,12 @@ def meter_entity_id(hass: HomeAssistant, meter_id: str) -> str | None:
 
 
 @callback
-def source_info(hass: HomeAssistant, source: dict[str, Any]) -> dict[str, Any]:
-    """The source's name and area, read live from the registries."""
+def source_info(hass: HomeAssistant, entry: ConfigEntry, source: dict[str, Any]) -> dict[str, Any]:
+    """The source's name and area, read live from the registries.
+
+    While its device or sensor is missing (gone, or not loaded yet after a
+    start), it keeps the name its meters' device has.
+    """
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     entity_id = source.get("entity_id")
@@ -57,17 +63,43 @@ def source_info(hass: HomeAssistant, source: dict[str, Any]) -> dict[str, Any]:
         area_id = device.area_id
     else:
         state = hass.states.get(entity_id) if entity_id else None
-        name = (
-            (entity and (entity.name or entity.original_name))
-            or (state and state.attributes.get("friendly_name"))
-            or entity_id
-        )
+        if state is not None and state.attributes.get("restored"):
+            state = None  # Written at a start, before the sensor is loaded: its name is not whole.
+        ours = source_device(hass, entry, source["id"])
+        name = None
+        if not source.get("device_id"):
+            name = state and state.attributes.get("friendly_name")
+        name = name or (ours and ours.name) or _registry_name(entity, entity_device) or entity_id
         area_id = (entity and entity.area_id) or (entity_device and entity_device.area_id)
     return {
         "name": source.get("name") or name or entity_id or "Energy",
         "area_id": area_id,
         "device_missing": bool(source.get("device_id")) and device is None,
     }
+
+
+def _registry_name(entity: er.RegistryEntry | None, device: dr.DeviceEntry | None) -> str | None:
+    """A sensor's full name from the registries: many only give the part after the device's."""
+    if entity is None:
+        return None
+    name = entity.name or entity.original_name
+    if entity.has_entity_name and not entity.name and device is not None:
+        return " ".join(part for part in (device.name_by_user or device.name, name) if part) or None
+    return name
+
+
+def _latin(name: str | None) -> str | None:
+    """The name with its other letters turned into Latin ones, as Home Assistant does in entity IDs."""
+    if name is None or name.isascii():
+        return name
+
+    def convert(word: re.Match[str]) -> str:
+        if word[0].isascii():
+            return word[0]
+        slug = slugify(word[0])
+        return "" if slug == "unknown" else slug  # Nothing to convert, such as an emoji.
+
+    return re.sub(r"\S+", convert, name)
 
 
 def entity_id_taken(hass: HomeAssistant, entity_id: str, own: str | None = None) -> bool:
@@ -87,7 +119,7 @@ def source_device(hass: HomeAssistant, entry: ConfigEntry, source_id: str) -> dr
 def source_room(hass: HomeAssistant, entry: ConfigEntry, source: dict[str, Any]) -> str | None:
     """The name of the source's area: its meters' device's area once it has one."""
     device = source_device(hass, entry, source["id"])
-    area_id = (device and device.area_id) or source_info(hass, source)["area_id"]
+    area_id = (device and device.area_id) or source_info(hass, entry, source)["area_id"]
     area = ar.async_get(hass).async_get_area(area_id) if area_id else None
     return area.name if area else None
 
@@ -102,8 +134,8 @@ def default_meter_object_id(
     """
     return default_object_id(
         period,
-        source_room(hass, entry, source),
-        source_info(hass, source)["name"],
+        _latin(source_room(hass, entry, source)),
+        _latin(source_info(hass, entry, source)["name"]),
         lambda object_id: entity_id_taken(hass, f"sensor.{object_id}", own),
     )
 
@@ -125,9 +157,10 @@ def plan_entity_id_reset(hass: HomeAssistant, entry: ConfigEntry) -> list[dict[s
     items = []
     names: dict[str, str] = {}
     for meter, source, entity_id in found:
-        info = source_info(hass, source)
+        info = source_info(hass, entry, source)
         names[meter["id"]] = info["name"]
-        items.append((meter["id"], entity_id.removeprefix("sensor."), meter["period"], source_room(hass, entry, source), info["name"]))
+        room = source_room(hass, entry, source)
+        items.append((meter["id"], entity_id.removeprefix("sensor."), meter["period"], _latin(room), _latin(info["name"])))
     plan = plan_default_ids(
         items,
         lambda object_id: f"sensor.{object_id}" not in own and entity_id_taken(hass, f"sensor.{object_id}"),
@@ -187,6 +220,23 @@ def async_apply(
 
 
 @callback
+def async_follow_renames(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Keep the sources on their sensors when those get another entity ID."""
+
+    @callback
+    def _updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        old, new = event.data.get("old_entity_id"), event.data["entity_id"]
+        if not old or not any(source["entity_id"] == old for source in sources(entry)):
+            return
+        # The meters first: for them this is not another sensor, and counting goes on.
+        async_dispatcher_send(hass, SIGNAL_SOURCE_RENAMED, old, new)
+        renamed = [{**s, "entity_id": new} if s["entity_id"] == old else s for s in sources(entry)]
+        async_apply(hass, entry, {**entry.options, CONF_SOURCES: renamed})
+
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _updated))
+
+
+@callback
 def async_sync(
     hass: HomeAssistant, entry: ConfigEntry, object_ids: dict[str, str] | None = None
 ) -> None:
@@ -201,7 +251,7 @@ def async_sync(
         if source["id"] not in with_meters:
             continue
         is_new = source_device(hass, entry, source["id"]) is None
-        info = source_info(hass, source)
+        info = source_info(hass, entry, source)
         device = dev_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, source["id"])},
