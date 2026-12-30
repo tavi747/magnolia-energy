@@ -20,14 +20,13 @@ Needs Home Assistant 2026.2 or newer.
 
 **Home Assistant 2026.11 or newer (Marketplace)**
 
-1. Go to **Settings → Marketplace** and select **Add from link**.
-2. Enter `https://github.com/tavi747/magnolia-energy` and select **Add**. If it asks for the type, pick the one for integrations.
-3. Open the repository's page and select **Install**.
+1. Go to **Settings → Marketplace** and search for **Magnolia Energy**.
+2. Open its page and select **Install**.
 
 **Older versions, with [HACS](https://hacs.xyz)**
 
-1. In HACS, open the menu at the top right and select **Custom repositories**.
-2. Add `https://github.com/tavi747/magnolia-energy` as an integration, then download it.
+1. In HACS, search for **Magnolia Energy**.
+2. Open its page and select **Download**.
 
 **By hand**: copy `custom_components/magnolia_energy` into your Home Assistant `config/custom_components` folder.
 
