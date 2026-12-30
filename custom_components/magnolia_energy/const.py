@@ -37,9 +37,12 @@ PERIODS: Final = (PERIOD_DAILY, PERIOD_MONTHLY, PERIOD_CUSTOM)
 # month, February included, has the reset day.
 MIN_RESET_DAY: Final = 1
 MAX_RESET_DAY: Final = 28
-# A custom meter resets every N days.
+# A custom meter resets every N days,
 MIN_CUSTOM_DAYS: Final = 1
 MAX_CUSTOM_DAYS: Final = 366
+# or every N months.
+MIN_CUSTOM_MONTHS: Final = 1
+MAX_CUSTOM_MONTHS: Final = 12
 
 MAX_NAME_LENGTH: Final = 100
 

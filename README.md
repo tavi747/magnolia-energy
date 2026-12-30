@@ -44,13 +44,15 @@ On a device's page, select **Add meter**:
 - **Resets**:
   - **Daily**: at midnight.
   - **Monthly**: at midnight on the day of the month you pick, from the 1st to the 28th, so every month has that day (February too). A new meter starts on your provider's meter reading day (see [Settings](#settings)); until you set it, the list's first choice, **Set provider meter reading day…**, takes you there and back.
-  - **Custom**: every *N* days (1 to 366), counted from a date you pick.
-- **The energy sensor can reset** (on by default): for a sensor that starts again from 0, after a reboot or each day, like most smart plugs. A drop to a much lower reading counts as a new start, and the new reading is added. Turned off, every drop is ignored and counting goes on once the sensor is past its last reading again, which protects against a sensor that briefly reports a low value. It is the same as "periodically resetting" in Home Assistant's utility meter.
-- **Count from the start of the current cycle** (on by default): the meter starts with the energy the sensor recorded since the cycle began, from Home Assistant's statistics. Turned off, the meter starts at 0.
+  - **Custom**: every *N* days (1 to 366) or months (1 to 12), counted from a date you pick. Counted in months from the 29th to the 31st, a shorter month uses its last day.
+- **Net consumption** (off by default): for a sensor that goes down as well as up, such as grid use minus solar export. A drop is taken off the total, which can go below zero.
+- **Delta values** (off by default): for a sensor that gives the energy since its last reading instead of a running total. Each reading is added.
+- **The energy sensor can reset** (on by default): for a sensor that starts again from 0, after a reboot or each day, like most smart plugs. A drop to a much lower reading counts as a new start, and the new reading is added. Turned off, every drop is ignored and counting goes on once the sensor is past its last reading again, which protects against a sensor that briefly reports a low value. It is the same as "periodically resetting" in Home Assistant's utility meter. Not shown for net consumption and delta values.
+- **Count from the start of the current cycle** (on by default): the meter starts with the energy the sensor recorded since the cycle began, from Home Assistant's statistics. Turned off, the meter starts at 0. A meter of delta values always starts at 0, unless its sensor has a `last_reset` attribute: without it, Home Assistant's statistics can't add up the sensor's readings.
 
 <img src="docs/images/meter-form.png" alt="The meter form: name, entity ID, reset period and day, and the current cycle" width="600">
 
-You can change a meter later (name, entity ID, period, whether the sensor can reset): its total so far is kept, and the next reset follows the new settings. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
+You can change a meter later (name, entity ID, period, how its sensor counts), and the next reset follows the new settings. Its total so far is kept, except when the current cycle now starts at another time, or you turn net consumption or delta values on or off: the cycle is then counted again from Home Assistant's statistics, when it has them. Deleting a meter removes its entity; its recorded history stays in Home Assistant.
 
 ## Settings
 
@@ -66,7 +68,7 @@ Both are kept by the integration, so every browser shows the same.
 - **Total this cycle**, and since when.
 - **How far the cycle is**: day *X* of *Y* (hours for a daily meter), and when it resets next.
 - **Average per day** (per hour for a daily meter), **on pace for** the cycle at the current rate, and the **last cycle**'s total.
-- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics. The part of the cycle still to come is shaded. Switch between **Graph** (a curve; hover a point for its value), **Bars** and **Table** (the same numbers as a list); the panel remembers your choice.
+- **A graph** of the energy per hour (daily meters), per day (cycles up to 62 days) or per week (longer cycles), from the energy sensor's recorded statistics (for delta values without a `last_reset`, from the meter's own). The part of the cycle still to come is shaded. Switch between **Graph** (a curve; hover a point for its value), **Bars** and **Table** (the same numbers as a list); the panel remembers your choice.
 
 <img src="docs/images/meter-bars.png" alt="A daily meter: the energy per hour so far today as bars, and when it resets next, at 00:00">
 
@@ -74,20 +76,24 @@ Both are kept by the integration, so every browser shows the same.
 
 Each device with at least one meter shows up under **Magnolia Energy** as a device, with its meters as its sensors. The device starts in the area of the device or sensor it counts (change it in Home Assistant if you like). A device whose last meter is deleted is removed.
 
-Each meter is a `sensor` with the energy device class and the `total_increasing` state class, so it works in the Energy dashboard and in long-term statistics. Its attributes:
+Each meter is a `sensor` with the energy device class and the `total_increasing` state class (`total` for net consumption), so it works in the Energy dashboard and in long-term statistics. Its attributes:
 
 | Attribute | Meaning |
 |---|---|
 | `source_entity` | The energy sensor it counts |
 | `period` | `daily`, `monthly` or `custom` |
 | `reset_day` | Monthly meters: the day of the month it resets |
-| `every_days`, `start_date` | Custom meters: the cycle length and the date it counts from |
+| `every_days` or `every_months`, `start_date` | Custom meters: the cycle length and the date it counts from |
 | `cycle_start`, `next_reset` | The current cycle |
 | `last_cycle` | The total of the cycle before |
 
 ### How a meter counts
 
 Every increase of the energy sensor is added. If the sensor drops by more than 10% (it was reset, or replaced), its new reading is added in full. A smaller drop (a rounding correction, or an older reading after a restart) is not a reset: the meter waits until the sensor is past its earlier reading. Home Assistant's statistics use the same limit. `unavailable` and `unknown` readings are skipped. Units are converted when the sensor's unit changes. The meter keeps its total across restarts. If a reset came due while Home Assistant was stopped, it happens at start.
+
+With **net consumption**, every drop is taken off the total, however large. The only reset it recognizes is a change of the sensor's `last_reset` attribute, as Home Assistant's statistics do; the new reading is then added in full.
+
+With **delta values**, every new reading is added; one below zero counts only when net consumption is on too. The same reading twice in a row counts once, unless the sensor's `last_reset` changed: nothing else tells a new reading from a repeated one.
 
 ## Development
 

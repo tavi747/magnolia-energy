@@ -35,9 +35,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install pytest-homeassistant-custom-component
-      # The frontend integration needs its package; install the version this Home Assistant pins.
+      # The frontend integration needs its package, and the test plugin's bluetooth mocks need
+      # the habluetooth this Home Assistant was made for (pip picks the newest otherwise).
       - run: |
-          pip install "$(python -c "import json, homeassistant, os; print(json.load(open(os.path.dirname(homeassistant.__file__) + '/components/frontend/manifest.json'))['requirements'][0])")"
+          pip install home-assistant-frontend habluetooth \
+            -c "$(python -c "import homeassistant, os; print(os.path.dirname(homeassistant.__file__) + '/package_constraints.txt')")"
       - run: python -m pytest -q -c tests_ha/pytest.ini tests_ha
 
   panel:

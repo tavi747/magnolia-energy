@@ -67,3 +67,24 @@ def test_meter_bounds_reads_the_saved_settings():
 def test_naive_time_is_refused():
     with pytest.raises(ValueError):
         cycle_bounds(datetime(2026, 12, 12), "daily")
+
+
+@pytest.mark.parametrize(
+    ("now", "months", "start_date", "expected"),
+    [
+        (at(2026, 12, 30), 3, date(2026, 11, 10), (at(2026, 11, 10), at(2027, 2, 10))),
+        (at(2027, 2, 10), 3, date(2026, 11, 10), (at(2027, 2, 10), at(2027, 5, 10))),
+        (at(2027, 2, 9, 23, 59), 3, date(2026, 11, 10), (at(2026, 11, 10), at(2027, 2, 10))),
+        # Before the start date the cycles run backwards from it.
+        (at(2026, 11, 9), 2, date(2026, 11, 10), (at(2026, 9, 10), at(2026, 11, 10))),
+        (at(2028, 3, 1), 12, date(2026, 7, 1), (at(2027, 7, 1), at(2028, 7, 1))),
+        # The 31st: the last day of a shorter month, and the 31st again after it.
+        (at(2027, 2, 27), 1, date(2026, 12, 31), (at(2027, 1, 31), at(2027, 2, 28))),
+        (at(2027, 2, 28), 1, date(2026, 12, 31), (at(2027, 2, 28), at(2027, 3, 31))),
+        (at(2027, 3, 31), 1, date(2026, 12, 31), (at(2027, 3, 31), at(2027, 4, 30))),
+    ],
+)
+def test_every_few_months(now, months, start_date, expected):
+    assert cycle_bounds(now, "custom", every_months=months, start_date=start_date) == expected
+    meter = {"period": "custom", "every_months": months, "start_date": start_date.isoformat()}
+    assert meter_bounds(now, meter) == expected

@@ -76,7 +76,7 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         s = new Date(start); if (s.getDate() < m.reset_day) s.setMonth(s.getMonth() - 1); s.setDate(m.reset_day);
         e = new Date(s); e.setMonth(e.getMonth() + 1);
       }
-      if (m.period === "custom") { s = new Date(start); s.setDate(s.getDate() - 2); e = new Date(s); e.setDate(e.getDate() + m.every_days); }
+      if (m.period === "custom") { s = new Date(start); s.setDate(s.getDate() - 2); e = new Date(s); if (m.every_months) e.setMonth(e.getMonth() + m.every_months); else e.setDate(e.getDate() + m.every_days); }
       return { entity_id:m.entity_id, state:values[m.entity_id] ?? "12.34", attributes:{ unit_of_measurement:st.attributes.unit_of_measurement, friendly_name:`${src.name} ${m.name}`,
         cycle_start:s.toISOString(), next_reset:e.toISOString(), last_cycle:lastCycles[m.entity_id] ?? 40.5, period:m.period } };
     };
@@ -156,7 +156,8 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         const src = db.sources.find(s => s.id === body.source_id);
         body = { ...body, object_id:body.object_id || defaultOid(src, body.period) };
         const m = { id:`m${++n}`, source_id:src.id, name:body.name, period:body.period, reset_day:body.reset_day,
-          every_days:body.every_days, start_date:body.start_date, source_resets:body.source_resets,
+          every_days:body.every_days, every_months:body.every_months, start_date:body.start_date,
+          source_resets:body.source_resets, source_net:body.source_net, source_delta:body.source_delta,
           entity_id:`sensor.${body.object_id}` };
         src.meters.push(m); publish();
         return { meter:m };

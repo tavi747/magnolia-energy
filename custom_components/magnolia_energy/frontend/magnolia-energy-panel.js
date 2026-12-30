@@ -80,6 +80,7 @@ select.in{appearance:none;-webkit-appearance:none;padding-right:40px;background-
 .seg button+button{border-left:1px solid var(--line)}
 .seg button:not([aria-pressed="true"]):hover{background:var(--me-soft);color:var(--text)}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--me-on-accent)}
+.every{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .cb{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
 .cb input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--accent);flex:none}
 .cb b{display:block;font-weight:600;font-size:15px}
@@ -279,6 +280,9 @@ const errMsg = e => (e && e.body && e.body.message) || (e && e.message) || "Some
 const OBJECT_ID_RE = /^(?!_)(?!.*__)[a-z0-9_]+(?<!_)$/;
 const PERIOD_LABEL = { daily:"Daily", monthly:"Monthly", custom:"Custom" };
 const MAX_RESET_DAY = 28;
+// A custom cycle is a number of days or of months.
+const EVERY_MAX = { days:366, months:12 };
+const everyKey = f => f.every_unit === "months" ? "every_months" : "every_days";
 // The accent colors offered on the settings page, besides the theme's and a custom one.
 const ACCENTS = [["#03a9f4", "Light blue"], ["#3f51b5", "Indigo"], ["#009688", "Teal"], ["#43a047", "Green"],
   ["#ffa000", "Amber"], ["#ef6c17", "Orange"], ["#e53935", "Red"], ["#d81b60", "Pink"], ["#8e24aa", "Purple"]];
@@ -579,7 +583,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (m.period === "monthly") return `Monthly, resets on the ${ordinal(m.reset_day)}`;
     const from = new Intl.DateTimeFormat(this._lang, { day:"numeric", month:"short", year:"numeric", timeZone:"UTC" })
       .format(new Date(`${m.start_date}T12:00:00Z`));
-    return `Every ${plural(m.every_days, "day")}, counted from ${from}`;
+    return `Every ${m.every_months ? plural(m.every_months, "month") : plural(m.every_days, "day")}, counted from ${from}`;
   }
   _cycle(m) {
     const st = this._state(m.entity_id);
@@ -756,7 +760,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
         <div class="ico">${icon("gauge")}</div>
         <h3>${has ? "Pick a device or a meter" : "Count energy per day, month or cycle"}</h3>
         <p>${has ? "Choose a device in the list to see its meters, or add another device."
-          : "Pick a device or an energy sensor, then add meters to it: daily, monthly from the day your bill starts, or every few days."}</p>
+          : "Pick a device or an energy sensor, then add meters to it: daily, monthly from the day your bill starts, or every few days or months."}</p>
         <button class="btn primary" data-act="add">${icon("plus")}Add device</button>
       </div>`, false);
   }
@@ -942,11 +946,15 @@ class MagnoliaEnergyPanel extends HTMLElement {
       period: m?.period || "monthly",
       // A new meter resets on the provider's meter reading day; none until it is set.
       reset_day: m?.reset_day || this._settings.reading_day || null,
+      every_unit: m?.every_months ? "months" : "days",
       every_days: m?.every_days || 7,
+      every_months: m?.every_months || 3,
       start_date: m?.start_date || iso,
       backfill: true,
       // Whether the energy sensor can start again from zero; on unless turned off.
       source_resets: m?.source_resets !== false,
+      source_net: m?.source_net === true,
+      source_delta: m?.source_delta === true,
       errors: {}, preview:null, saving:false,
     };
     this._render();
@@ -983,6 +991,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const inv = k => f.errors[k] ? `aria-invalid="true" aria-describedby="e-${k}"` : "";
     const days = Array.from({ length:MAX_RESET_DAY }, (_, i) => i + 1);
     const conf = this.S.confirm === "meter";
+    const check = (id, on, label, hint) => `<label class="cb" style="margin-bottom:14px"><input id="${id}" type="checkbox" ${on ? "checked" : ""}>
+          <span><b>${label}</b><span class="hint" style="display:block;margin:2px 0 0">${hint}</span></span></label>`;
     const body = `
       ${conf ? `<div class="confirm" role="alert"><div>Delete the meter <b>${esc(f.name)}</b>? Its entity is removed; its recorded history stays in Home Assistant.</div>
         <button class="btn" data-act="cancel-confirm">Cancel</button><button class="btn danger solid" data-act="delete-meter">Delete</button></div>` : ""}
@@ -1006,16 +1016,19 @@ class MagnoliaEnergyPanel extends HTMLElement {
             ${days.map(d => `<option value="${d}" ${d === Number(f.reset_day) ? "selected" : ""}>${ordinal(d)}${d === this._settings.reading_day ? " (meter reading day)" : ""}</option>`).join("")}</select>
           ${err("reset_day")}<p class="hint">At ${esc(this._midnight)}. Up to the 28th, so every month has the day, February too.</p></div>` : ""}
         ${f.period === "custom" ? `<div class="grid2">
-          <div class="field"><label class="fl" for="f-days">Every (days)</label>
-            <input id="f-days" class="in" type="number" inputmode="numeric" min="1" max="366" step="1" value="${esc(f.every_days)}" ${inv("every_days")}>${err("every_days")}</div>
+          <div class="field"><label class="fl" for="f-days">Every</label>
+            <div class="every"><input id="f-days" class="in" type="number" inputmode="numeric" min="1" max="${EVERY_MAX[f.every_unit]}" step="1" value="${esc(f[everyKey(f)])}" ${inv(everyKey(f))}>
+              <select id="f-unit" class="in" aria-label="Days or months">${["days", "months"].map(u => `<option value="${u}" ${f.every_unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></div>${err(everyKey(f))}</div>
           <div class="field"><label class="fl" for="f-start">Counting from</label>
             <input id="f-start" class="in" type="date" value="${esc(f.start_date)}" ${inv("start_date")}>${err("start_date")}</div>
         </div>` : ""}
         ${f.period === "daily" ? `<p class="hint" style="margin:-6px 0 18px">Resets every day at ${esc(this._midnight)}.</p>` : ""}
         <div id="preview" class="info" aria-live="polite" style="margin-bottom:18px">${this._previewText()}</div>
-        <label class="cb"><input id="f-resets" type="checkbox" ${f.source_resets ? "checked" : ""}>
-          <span><b>The energy sensor can reset</b><span class="hint" style="display:block;margin:2px 0 0">For a sensor that starts again from 0, after a reboot or each day: a drop counts as a new start. Off: drops are ignored, which protects against a sensor that briefly reports a low value.</span></span></label>
-        ${f.meterId ? "" : `<label class="cb" style="margin-top:14px"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
+        ${check("f-net", f.source_net, "Net consumption", "For a sensor that goes down as well as up, such as grid use minus solar export: a drop is taken off the total.")}
+        ${check("f-delta", f.source_delta, "Delta values", "For a sensor that gives the energy since its last reading instead of a running total: each reading is added.")}
+        ${f.source_net || f.source_delta ? "" : `<label class="cb"><input id="f-resets" type="checkbox" ${f.source_resets ? "checked" : ""}>
+          <span><b>The energy sensor can reset</b><span class="hint" style="display:block;margin:2px 0 0">For a sensor that starts again from 0, after a reboot or each day: a drop counts as a new start. Off: drops are ignored, which protects against a sensor that briefly reports a low value.</span></span></label>`}
+        ${f.meterId ? "" : f.source_delta && !this._hasLastReset(s) ? `<p class="hint" style="margin:14px 0 0">The meter starts at 0 now: Home Assistant's statistics can't add up this sensor's earlier readings.</p>` : `<label class="cb" style="margin-top:14px"><input id="f-backfill" type="checkbox" ${f.backfill ? "checked" : ""}>
           <span><b>Count from the start of the current cycle</b><span class="hint" style="display:block;margin:2px 0 0">Adds what the energy sensor recorded since then. Off: the meter starts at 0 now.</span></span></label>`}
       </div>`;
     const foot = `${f.meterId ? `<button class="btn danger" data-act="ask-delete-meter">Delete meter</button>` : ""}
@@ -1070,7 +1083,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }
     const q = new URLSearchParams({ period:f.period });
     if (f.period === "monthly") q.set("reset_day", f.reset_day);
-    if (f.period === "custom") { q.set("every_days", f.every_days); q.set("start_date", f.start_date); }
+    if (f.period === "custom") { q.set("every_unit", f.every_unit); q.set(everyKey(f), f[everyKey(f)]); q.set("start_date", f.start_date); }
     const key = q.toString();
     this._previewKey = key;
     let p;
@@ -1091,20 +1104,20 @@ class MagnoliaEnergyPanel extends HTMLElement {
     else if (this._checkOid(f.objectId)) f.errors.object_id = this._checkOid(f.objectId);
     if (f.period === "monthly" && !f.reset_day) f.errors.reset_day = "Choose the day of the month it resets.";
     if (f.period === "custom") {
-      const n = Number(f.every_days);
-      if (!Number.isInteger(n) || n < 1 || n > 366) f.errors.every_days = "Enter a whole number of days from 1 to 366.";
+      const n = Number(f[everyKey(f)]), max = EVERY_MAX[f.every_unit];
+      if (!Number.isInteger(n) || n < 1 || n > max) f.errors[everyKey(f)] = `Enter a whole number of ${f.every_unit} from 1 to ${max}.`;
       if (!f.start_date) f.errors.start_date = "Enter a date.";
     }
     if (Object.keys(f.errors).length) {
       this._renderDetail();
       const first = Object.keys(f.errors)[0];
-      this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", reset_day:"f-day", every_days:"f-days", start_date:"f-start" }[first])?.focus();
+      this.shadowRoot.getElementById({ name:"f-name", object_id:"f-oid", reset_day:"f-day", every_days:"f-days", every_months:"f-days", start_date:"f-start" }[first])?.focus();
       return;
     }
-    const body = { name:f.name.trim(), period:f.period, source_resets:f.source_resets };
+    const body = { name:f.name.trim(), period:f.period, source_resets:f.source_resets, source_net:f.source_net, source_delta:f.source_delta };
     if (f.objectId) body.object_id = f.objectId;
     if (f.period === "monthly") body.reset_day = Number(f.reset_day);
-    if (f.period === "custom") { body.every_days = Number(f.every_days); body.start_date = f.start_date; }
+    if (f.period === "custom") { body.every_unit = f.every_unit; body[everyKey(f)] = Number(f[everyKey(f)]); body.start_date = f.start_date; }
     f.saving = true; this._renderDetail();
     const res = f.meterId
       ? await this._run(() => this._api("PATCH", `magnolia_energy/meters/${f.meterId}`, body))
@@ -1257,7 +1270,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
             ${CHART_VIEWS.map(([v, label]) => `<button data-act="chart-view" data-view="${v}" aria-pressed="${this.S.chart === v}">${label}</button>`).join("")}
           </div></div>
         <div class="chart" id="chart"><p class="none">Loading the graph…</p></div>
-        <p class="cnote">From the recorded statistics of ${entityId(s.entity_id)}. Each hour shows once Home Assistant has recorded it.</p>
+        <p class="cnote">From the recorded statistics of ${entityId(this._chartEntity(s, m))}. Each hour shows once Home Assistant has recorded it.</p>
       </div>`;
     return this._page(m.name, sub, actions, body);
   }
@@ -1270,7 +1283,11 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const p = this._chartPeriod(c);
     return p === "hour" ? "Energy per hour, today" : p === "day" ? "Energy per day, this cycle" : "Energy per week, this cycle";
   }
-  _chartKey(s, c) { return `${s.entity_id}|${c.start}|${this._chartPeriod(c)}`; }
+  _hasLastReset(s) { return this._state(s.entity_id)?.attributes?.last_reset != null; }
+  // Whose statistics the graph shows: the energy sensor's. Home Assistant can't add up a delta
+  // sensor without a last_reset, so then it is the meter's own.
+  _chartEntity(s, m) { return m.source_delta && m.entity_id && !this._hasLastReset(s) ? m.entity_id : s.entity_id; }
+  _chartKey(s, m, c) { return `${this._chartEntity(s, m)}|${c.start}|${this._chartPeriod(c)}`; }
 
   async _setupChart() {
     const found = this._meter(this.S.view.id);
@@ -1279,7 +1296,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const s = found.source;
     const box = this.shadowRoot.getElementById("chart");
     if (box) { this._resize.disconnect(); this._resize.observe(box); }
-    const key = this._chartKey(s, c);
+    const stat = this._chartEntity(s, found.meter), key = this._chartKey(s, found.meter, c);
     const cached = this.S.stats[key];
     // What is cached shows at once, even while newer rows are fetched.
     this._drawChart();
@@ -1294,9 +1311,9 @@ class MagnoliaEnergyPanel extends HTMLElement {
       const res = await this._hass.callWS({
         type:"recorder/statistics_during_period",
         start_time:new Date(from).toISOString(), end_time:new Date(c.end).toISOString(),
-        statistic_ids:[s.entity_id], period:this._chartPeriod(c), types:["change"],
+        statistic_ids:[stat], period:this._chartPeriod(c), types:["change"],
       });
-      rows = [...old.filter(r => rowStart(r) < from), ...((res && res[s.entity_id]) || [])];
+      rows = [...old.filter(r => rowStart(r) < from), ...((res && res[stat]) || [])];
     } catch (e) { error = errMsg(e); }
     this.S.stats[key] = error && old.length ? { rows:old, error:null, at:Date.now() } : { rows, error, at:Date.now() };
     this._drawChart();
@@ -1339,7 +1356,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const c = found && this._cycle(found.meter);
     if (!c) return;
     const { meter:m, source:s } = found;
-    const cached = this.S.stats[this._chartKey(s, c)];
+    const cached = this.S.stats[this._chartKey(s, m, c)];
     if (!cached?.rows) return;
     if (cached.error) { box.innerHTML = `<p class="none">The graph could not load: ${esc(cached.error)}</p>`; return; }
     const period = this._chartPeriod(c);
@@ -1385,8 +1402,15 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const H = 220, ml = 50, mr = 6, mt = 10, mb = 24;
     const pw = Math.max(width - ml - mr, 50), ph = H - mt - mb;
     const max = Math.max(...slots.map(sl => sl.value || 0), 0);
-    const top = niceCeil(max > 0 ? max : 1);
-    const y = v => mt + ph - (v / top) * ph;
+    // A net sensor's hours or days can be below zero: the scale then goes on under the zero line.
+    const min = Math.min(...slots.map(sl => sl.value || 0), 0);
+    const top = max > 0 || min === 0 ? niceCeil(max > 0 ? max : 1) : 0;
+    const low = min < 0 ? -niceCeil(-min) : 0;
+    const y = v => mt + ph - ((v - low) / (top - low)) * ph;
+    // The zero line, and the marks above and below it (halves only where they have room).
+    const base = y(0);
+    const marks = [top / 2, top, low / 2, low].filter((t, i) => t !== 0 && (i % 2 || Math.abs(y(t) - base) >= 18)
+      && Math.abs(y(t) - base) >= 12);
     const sw = pw / slots.length;
     const gap = sw >= 6 ? 2 : sw >= 3 ? 1 : 0;
     const bw = Math.max(sw - gap, 1);
@@ -1394,26 +1418,27 @@ class MagnoliaEnergyPanel extends HTMLElement {
     // The part of the cycle still to come.
     const firstFuture = slots.findIndex(sl => sl.future);
     if (firstFuture >= 0) parts.push(`<rect class="rest" x="${ml + firstFuture * sw}" y="${mt}" width="${pw - firstFuture * sw}" height="${ph}" rx="4"/>`);
-    for (const t of [top / 2, top]) parts.push(`<line class="grid" x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}"/>`);
-    for (const t of [0, top / 2, top]) parts.push(`<text x="${ml - 8}" y="${y(t) + 4}" text-anchor="end">${esc(this._num(t))}</text>`);
+    for (const t of marks) parts.push(`<line class="grid" x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}"/>`);
+    for (const t of [0, ...marks]) parts.push(`<text x="${ml - 8}" y="${y(t) + 4}" text-anchor="end">${esc(this._num(t))}</text>`);
     if (curve) {
       // Through the middle of each hour, day or week up to the last one recorded
       // (the current one is often not recorded yet); a gap before it counts as zero.
       let last = slots.length - 1;
       while (last > 0 && (slots[last].future || slots[last].value == null)) last--;
       const pts = slots.slice(0, last + 1).map(sl => [ml + sl.i * sw + sw / 2, y(sl.value || 0), sl.i]);
-      const base = mt + ph, line = smoothPath(pts);
+      const line = smoothPath(pts);
       if (pts.length > 1) parts.push(`<path class="under" d="${line}L${pts[pts.length - 1][0]},${base}L${pts[0][0]},${base}Z"/>`);
       parts.push(`<path class="curve" d="${line}"/>`);
       for (const [x, yy, i] of pts) parts.push(`<circle class="dot" data-i="${i}" cx="${x}" cy="${yy}" r="3.5"/>`);
     }
     for (const sl of slots) {
-      if (curve || !(sl.value > 0)) continue;
-      const x = ml + sl.i * sw + gap / 2, yy = y(sl.value), base = mt + ph;
-      const r = Math.min(4, bw / 2, base - yy);
-      parts.push(`<path class="bar${weekend && sl.weekend ? " we" : ""}" data-i="${sl.i}" d="M${x},${base}V${yy + r}Q${x},${yy} ${x + r},${yy}H${x + bw - r}Q${x + bw},${yy} ${x + bw},${yy + r}V${base}Z"/>`);
+      if (curve || !sl.value) continue;
+      const x = ml + sl.i * sw + gap / 2, yy = y(sl.value);
+      // Rounded away from the zero line: at the top, or at the bottom below zero.
+      const r = Math.min(4, bw / 2, Math.abs(base - yy)) * (yy < base ? 1 : -1), rx = Math.abs(r);
+      parts.push(`<path class="bar${weekend && sl.weekend ? " we" : ""}" data-i="${sl.i}" d="M${x},${base}V${yy + r}Q${x},${yy} ${x + rx},${yy}H${x + bw - rx}Q${x + bw},${yy} ${x + bw},${yy + r}V${base}Z"/>`);
     }
-    parts.push(`<line class="base" x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}"/>`);
+    parts.push(`<line class="base" x1="${ml}" x2="${ml + pw}" y1="${base}" y2="${base}"/>`);
     // A few labels along the bottom.
     const every = period === "hour" ? (slots.length > 12 ? 6 : 3) : Math.max(1, Math.ceil(slots.length / 7));
     for (const sl of slots) {
@@ -1424,7 +1449,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }
     // Hover targets: the whole column, wider than the bar.
     for (const sl of slots) {
-      parts.push(`<rect class="hit" data-i="${sl.i}" data-top="${sl.value > 0 ? y(sl.value) - (curve ? 4 : 0) : mt + ph}" x="${ml + sl.i * sw}" y="${mt}" width="${sw}" height="${ph}"/>`);
+      parts.push(`<rect class="hit" data-i="${sl.i}" data-top="${sl.value > 0 ? y(sl.value) - (curve ? 4 : 0) : base}" x="${ml + sl.i * sw}" y="${mt}" width="${sw}" height="${ph}"/>`);
     }
     const sum = slots.reduce((a, sl) => a + (sl.value || 0), 0);
     return `<svg viewBox="0 0 ${width} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(this._chartTitle(c))}: ${esc(this._num(sum, unit))} recorded so far">${parts.join("")}</svg>`;
@@ -1580,7 +1605,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
         this._refreshOid();
         break;
       }
-      case "f-days": S.form.every_days = t.value; delete S.form.errors.every_days; this._debouncePreview(); break;
+      case "f-days": S.form[everyKey(S.form)] = t.value; delete S.form.errors[everyKey(S.form)]; this._debouncePreview(); break;
     }
   }
 
@@ -1598,6 +1623,14 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (t.id === "f-start") { f.start_date = t.value; this._preview(); }
     if (t.id === "f-backfill") f.backfill = t.checked;
     if (t.id === "f-resets") f.source_resets = t.checked;
+    // These change which fields show: the page is drawn again, with the focus kept.
+    if (t.id === "f-net" || t.id === "f-delta" || t.id === "f-unit") {
+      if (t.id === "f-net") f.source_net = t.checked;
+      else if (t.id === "f-delta") f.source_delta = t.checked;
+      else { delete f.errors[everyKey(f)]; f.every_unit = t.value; this._preview(); }
+      this._renderDetail(true);
+      this.shadowRoot.getElementById(t.id)?.focus({ preventScroll:true });
+    }
   }
 
   _refreshOid() {

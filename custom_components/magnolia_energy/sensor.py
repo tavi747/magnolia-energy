@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, PERIOD_CUSTOM, PERIOD_MONTHLY, SIGNAL_SYNC
 from .cycle import meter_bounds
 from .meter import Accumulator, convert
+from .model import SOURCE_FLAGS
 from .registry import meter_unique_id, meters, sources
 from .stats import async_energy_since
 
@@ -81,13 +82,18 @@ def _parse(value: Any) -> datetime | None:
     return dt_util.parse_datetime(value) if isinstance(value, str) else None
 
 
+def _reading_of(state: State) -> tuple[str, str | None, str | None]:
+    """A source's state as the accumulator takes it: reading, unit and last_reset."""
+    stamp = state.attributes.get("last_reset")
+    return state.state, state.attributes.get("unit_of_measurement"), None if stamp is None else str(stamp)
+
+
 class MeterSensor(RestoreEntity, SensorEntity):
     """The energy a source used in the meter's current cycle."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
     _attr_suggested_display_precision = 2
     _attr_icon = "mdi:meter-electric-outline"
 
@@ -97,7 +103,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
         self._attr_unique_id = meter_unique_id(meter["id"])
         self._attr_name = meter["name"]
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, source["id"])})
-        self._acc = Accumulator(None, resets=meter.get("source_resets", True))
+        self._acc = Accumulator(None, **self._counting())
         self._cycle_start: datetime | None = None
         self._cycle_end: datetime | None = None
         self._last_cycle: float | None = None
@@ -108,6 +114,24 @@ class MeterSensor(RestoreEntity, SensorEntity):
         self._unsub_reset: Any = None
 
     # ----- state -----
+
+    def _counting(self) -> dict[str, bool]:
+        """How the source counts, from the meter's settings."""
+        flags = {key: self._meter.get(key, default) for key, default in SOURCE_FLAGS.items()}
+        return {
+            "resets": flags["source_resets"],
+            "net": flags["source_net"],
+            "delta": flags["source_delta"],
+        }
+
+    @property
+    def state_class(self) -> SensorStateClass:
+        return SensorStateClass.TOTAL if self._acc.net else SensorStateClass.TOTAL_INCREASING
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """Only for a net meter: its total can drop without a reset."""
+        return self._cycle_start if self._acc.net else None
 
     @property
     def native_value(self) -> float:
@@ -130,7 +154,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         if meter["period"] == PERIOD_MONTHLY:
             attrs["reset_day"] = meter["reset_day"]
         elif meter["period"] == PERIOD_CUSTOM:
-            attrs["every_days"] = meter["every_days"]
+            key = "every_months" if "every_months" in meter else "every_days"
+            attrs[key] = meter[key]
             attrs["start_date"] = meter["start_date"]
         return attrs
 
@@ -142,6 +167,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 "unit": self._acc.unit,
                 "last": self._acc.last,
                 "last_unit": self._acc.last_unit,
+                "last_stamp": self._acc.last_stamp,
                 "source_entity": self._source_entity,
                 "cycle_start": self._cycle_start.isoformat() if self._cycle_start else None,
                 "last_cycle": self._last_cycle,
@@ -176,10 +202,11 @@ class MeterSensor(RestoreEntity, SensorEntity):
                 float(data.get("value") or 0.0),
                 data.get("last"),
                 data.get("last_unit"),
-                self._meter.get("source_resets", True),
+                last_stamp=data.get("last_stamp"),
+                **self._counting(),
             )
             if data.get("source_entity") != self._source_entity:
-                self._acc.last = None
+                self._acc.forget()
             self._last_cycle = data.get("last_cycle")
             self._drops_checked = bool(data.get("drops_checked"))
             saved_start = _parse(data.get("cycle_start"))
@@ -191,7 +218,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         if not data and self._meter["id"] in pending_backfills(self.hass):
             pending_backfills(self.hass).discard(self._meter["id"])
             await self._async_backfill(start)
-        if not self._drops_checked:
+        # Only meters from before 0.1.13, which counted neither way.
+        if not self._drops_checked and not self._acc.net and not self._acc.delta:
             await self._async_repair(start)
 
     def _source_unit(self) -> str | None:
@@ -200,12 +228,22 @@ class MeterSensor(RestoreEntity, SensorEntity):
 
     def _baseline(self) -> None:
         """Take the source's reading now as the starting point, when there is none yet."""
-        if self._acc.last is None and (state := self.hass.states.get(self._source_entity)):
-            self._acc.feed(state.state, state.attributes.get("unit_of_measurement"))
+        if (state := self.hass.states.get(self._source_entity)) is None:
+            return
+        if self._acc.last is None:
+            self._acc.prime(*_reading_of(state))
+        elif self._acc.delta:
+            # A reading that came in before this meter was back; the one it knows is skipped.
+            self._acc.feed(*_reading_of(state))
+
+    async def _async_used(self, start: datetime, last: float | None = None) -> float | None:
+        return await async_energy_since(
+            self.hass, self._source_entity, start, last, self._acc.net, self._acc.delta
+        )
 
     async def _async_backfill(self, start: datetime) -> None:
         """Count the energy used since the cycle started, from the recorder."""
-        used = await async_energy_since(self.hass, self._source_entity, start)
+        used = await self._async_used(start)
         if used is None:
             return
         unit = self._source_unit()
@@ -224,8 +262,8 @@ class MeterSensor(RestoreEntity, SensorEntity):
         """
         # Count up to the source's reading now (or its last one), as the statistics below do.
         if state := self.hass.states.get(self._source_entity):
-            self._acc.feed(state.state, state.attributes.get("unit_of_measurement"))
-        used = await async_energy_since(self.hass, self._source_entity, start, self._acc.last)
+            self._acc.feed(*_reading_of(state))
+        used = await self._async_used(start, self._acc.last)
         if used is None:
             return  # No statistics: try again at the next start.
         self._drops_checked = True
@@ -247,7 +285,7 @@ class MeterSensor(RestoreEntity, SensorEntity):
         state = event.data["new_state"]
         if state is None:
             return
-        if self._acc.feed(state.state, state.attributes.get("unit_of_measurement")):
+        if self._acc.feed(*_reading_of(state)):
             self.async_write_ha_state()
 
     @callback
@@ -273,34 +311,38 @@ class MeterSensor(RestoreEntity, SensorEntity):
     def apply(self, meter: dict[str, Any], source_entity: str) -> None:
         """New settings: the reset follows the new period.
 
-        When the cycle now starts at another time, the total is counted again
-        from the recorder for the new cycle: the old total covered other days.
+        When the cycle now starts at another time, or the source is now read
+        another way (net consumption, delta values), the total is counted again
+        from the recorder for the new cycle: the old total covered other days,
+        or was counted wrong.
         Otherwise, or without statistics, the total so far is kept.
         """
         if meter == self._meter and source_entity == self._source_entity:
             return
         self._meter = meter
         self._attr_name = meter["name"]
-        self._acc.resets = meter.get("source_resets", True)
+        counting = self._counting()
+        recount = (counting["net"], counting["delta"]) != (self._acc.net, self._acc.delta)
+        self._acc.resets, self._acc.net, self._acc.delta = counting.values()
         if not self._ready or self.hass is None:
             self._source_entity = source_entity
             return
-        if source_entity != self._source_entity:
+        if source_entity != self._source_entity or recount:
             self._source_entity = source_entity
-            self._acc.last = None
+            self._acc.forget()
             self._baseline()
             self._follow_source()
         old_start = self._cycle_start
         self._cycle_start, self._cycle_end = meter_bounds(dt_util.now(), meter)
         self._schedule_reset()
         self.async_write_ha_state()
-        if self._cycle_start != old_start:
+        if recount or self._cycle_start != old_start:
             self.hass.async_create_task(self._async_recount(self._cycle_start))
 
     async def _async_recount(self, start: datetime) -> None:
         """Count the cycle's total again from the recorder, from `start` until now."""
         before = self._acc.value
-        used = await async_energy_since(self.hass, self._source_entity, start)
+        used = await self._async_used(start)
         if used is None or self._cycle_start != start:
             return
         unit = self._source_unit()

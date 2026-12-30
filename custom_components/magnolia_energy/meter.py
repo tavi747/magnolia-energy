@@ -58,18 +58,51 @@ class Accumulator:
     With resets=False (a source that never starts again from zero), every
     drop is skipped that way, like Home Assistant's utility meter with
     "periodically resetting" off.
+
+    With net=True (a source that goes down as well as up), drops are taken off
+    the total. Nothing tells a drop from a reset then, except the source's
+    `last_reset` (`stamp`): when it changes, the new reading is added whole, as
+    Home Assistant's statistics do.
+
+    With delta=True, each reading is the energy since the one before, and is
+    added as it is; one below zero only counts with net=True. A reading equal to
+    the last one with the same `stamp` is the same one again (after a restart,
+    or when only another attribute changed) and is skipped.
     """
 
     def __init__(self, unit: str | None, value: float = 0.0, last: float | None = None,
-                 last_unit: str | None = None, resets: bool = True) -> None:
+                 last_unit: str | None = None, resets: bool = True,
+                 net: bool = False, delta: bool = False, last_stamp: str | None = None) -> None:
         self.unit = unit
         self.resets = resets
+        self.net = net
+        self.delta = delta
         self.value = value
         # The last source reading, in the source's unit then.
         self.last = last
         self.last_unit = last_unit
+        # The source's last_reset with that reading, if it has one.
+        self.last_stamp = last_stamp
 
-    def feed(self, value: Any, unit: str | None) -> bool:
+    def _keep(self, number: float, unit: str | None, stamp: str | None) -> None:
+        self.last, self.last_unit = number, unit
+        if stamp is not None:
+            self.last_stamp = stamp
+
+    def prime(self, value: Any, unit: str | None, stamp: str | None = None) -> None:
+        """Take a reading as the starting point, without adding it."""
+        number = reading(value)
+        if number is None:
+            return
+        if self.unit is None:
+            self.unit = unit
+        self._keep(number, unit, stamp)
+
+    def forget(self) -> None:
+        """Drop the last reading: the source, or how it counts, changed."""
+        self.last = self.last_unit = self.last_stamp = None
+
+    def feed(self, value: Any, unit: str | None, stamp: str | None = None) -> bool:
         """Add a source reading; True when the total changed."""
         number = reading(value)
         if number is None:
@@ -79,13 +112,23 @@ class Accumulator:
         last = self.last
         if last is not None and self.last_unit != unit:
             last = convert(last, self.last_unit, unit)
-        if last is not None and number < last and (not self.resets or number >= RESET_BELOW * last):
+        restamped = None not in (stamp, self.last_stamp) and stamp != self.last_stamp
+        if self.delta:
+            if number == last and not restamped:
+                return False
+            delta = number
+        elif last is None:
+            delta = 0.0
+        elif self.net:
+            delta = number if restamped else number - last
+        elif number >= last:
+            delta = number - last
+        elif self.resets and number < RESET_BELOW * last:
+            delta = number
+        else:
             return False
-        self.last, self.last_unit = number, unit
-        if last is None:
-            return False
-        delta = number - last if number >= last else number
-        if delta <= 0:
+        self._keep(number, unit, stamp)
+        if delta == 0 or (delta < 0 and not self.net):
             return False
         self.value += convert(delta, unit, self.unit)
         return True
