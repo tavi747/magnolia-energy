@@ -20,6 +20,10 @@ UNIT_KWH: dict[str, float] = {
     "kJ": 1 / 3.6e3,
     "MJ": 1 / 3.6,
     "GJ": 1e3 / 3.6,
+    "cal": 4.184 / 3.6e6,
+    "kcal": 4.184 / 3.6e3,
+    "Mcal": 4.184 / 3.6,
+    "Gcal": 4.184e3 / 3.6,
 }
 ENERGY_UNITS = frozenset(UNIT_KWH)
 

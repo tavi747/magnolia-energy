@@ -94,7 +94,10 @@ def energy_entities(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
     for state in hass.states.async_all("sensor"):
         attrs = state.attributes
         unit = attrs.get("unit_of_measurement")
-        if attrs.get("device_class") != "energy" and unit not in ENERGY_UNITS:
+        # Without a device class, the unit tells. Another class is something else, such as the
+        # energy stored in a battery.
+        device_class = attrs.get("device_class")
+        if device_class != "energy" and (device_class or unit not in ENERGY_UNITS):
             continue
         entity = ent_reg.async_get(state.entity_id)
         if entity is not None and entity.platform == DOMAIN:
@@ -141,7 +144,9 @@ def _devices(hass: HomeAssistant, entry: ConfigEntry, energy: dict[str, dict[str
 
 
 def _meter_out(hass: HomeAssistant, meter: dict[str, Any]) -> dict[str, Any]:
-    return {**meter, "entity_id": meter_entity_id(hass, meter["id"])}
+    entity_id = meter_entity_id(hass, meter["id"])
+    entity = er.async_get(hass).async_get(entity_id) if entity_id else None
+    return {**meter, "entity_id": entity_id, "disabled": bool(entity and entity.disabled_by)}
 
 
 class StateView(_View):
@@ -160,7 +165,7 @@ class StateView(_View):
             out_sources.append(
                 {
                     **source,
-                    **source_info(hass, source),
+                    **source_info(hass, entry, source),
                     "meters": [_meter_out(hass, m) for m in all_meters if m["source_id"] == source["id"]],
                 }
             )
@@ -185,10 +190,13 @@ class StateView(_View):
 
 def _clean_source(hass: HomeAssistant, entry: ConfigEntry, body: dict[str, Any], own_id: str | None = None) -> dict[str, Any]:
     entity_id = body.get("entity_id")
-    if entity_id not in energy_entities(hass):
+    if not isinstance(entity_id, str) or entity_id not in energy_entities(hass):
         raise FieldError("entity_id", "Pick an energy sensor.")
     device_id = body.get("device_id") or None
-    if device_id is not None and dr.async_get(hass).async_get(device_id) is None:
+    # A source that exists keeps its device, also when that was removed: its sensor can still change.
+    if own_id is None and device_id is not None and (
+        not isinstance(device_id, str) or dr.async_get(hass).async_get(device_id) is None
+    ):
         raise FieldError("device_id", "That device no longer exists.")
     for source in sources(entry):
         if source["id"] == own_id:
@@ -325,12 +333,16 @@ class MeterView(_View):
             return _error(HTTPStatus.NOT_FOUND, "This meter no longer exists.")
         body = await self._body(request)
         entity_id = meter_entity_id(hass, meter_id)
+        # The length of a custom cycle is in days or in months: a new one replaces both.
+        kept = current
+        if "every_days" in body or "every_months" in body:
+            kept = {k: v for k, v in current.items() if k not in ("every_days", "every_months")}
         try:
             updated = {
                 "id": meter_id,
                 "source_id": current["source_id"],
                 "name": clean_name(body.get("name", current["name"])),
-                **clean_period({**current, **body}, dt_util.now().date()),
+                **clean_period({**kept, **body}, dt_util.now().date()),
                 **clean_source_flags(body, current),
             }
             new_entity_id = None

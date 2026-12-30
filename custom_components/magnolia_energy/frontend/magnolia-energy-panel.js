@@ -359,6 +359,26 @@ function smoothPath(pts) {
   return path;
 }
 
+// Brings the children of `a` in line with those of `b`, changing only what differs, so a
+// live update keeps the focus, a click under way and the scroll position. The chart is
+// left alone: _drawChart redraws it when its numbers change.
+function patch(a, b) {
+  const was = [...a.childNodes], now = [...b.childNodes];
+  now.forEach((n, i) => {
+    const o = was[i];
+    if (!o) a.appendChild(n);
+    else if (o.nodeName !== n.nodeName || o.id !== n.id) a.replaceChild(n, o);
+    else if (n.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; }
+    else if (n.id !== "chart") {
+      for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+      for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+      patch(o, n);
+    }
+  });
+  was.slice(now.length).forEach(n => n.remove());
+}
+const patchHtml = (el, html) => { const t = document.createElement("template"); t.innerHTML = html; patch(el, t.content); };
+
 class MagnoliaEnergyPanel extends HTMLElement {
   constructor() {
     super();
@@ -558,6 +578,13 @@ class MagnoliaEnergyPanel extends HTMLElement {
     if (st.state === "unavailable" || st.state === "unknown") return st.state;
     return this._num(st.state, st.attributes.unit_of_measurement);
   }
+  // The calendar day a time falls on where Home Assistant is, as a number that goes up by
+  // one a day, also when the clocks change and a day has 23 or 25 hours.
+  _day(t) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", { timeZone:this._tz, year:"numeric", month:"numeric", day:"numeric" })
+      .formatToParts(new Date(t)).map(x => [x.type, Number(x.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day) / DAY;
+  }
   _date(d, opts) { return new Intl.DateTimeFormat(this._lang, { timeZone:this._tz, ...opts }).format(d); }
   // Whether times show in 12-hour form, from the time format in the user's Home Assistant
   // profile: 12, 24, as the language does, or as the system does. 24-hour when unknown.
@@ -585,6 +612,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       .format(new Date(`${m.start_date}T12:00:00Z`));
     return `Every ${m.every_months ? plural(m.every_months, "month") : plural(m.every_days, "day")}, counted from ${from}`;
   }
+  _noState(m) { return m.disabled ? "Disabled" : "Starting…"; }
   _cycle(m) {
     const st = this._state(m.entity_id);
     const start = st && Date.parse(st.attributes.cycle_start);
@@ -627,12 +655,14 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const states = this._hass?.states || {};
     const ids = this._watched();
     if (this._prevStates && !ids.some(id => this._prevStates[id] !== states[id])) return;
+    // An entity is gone, perhaps renamed in Home Assistant: ask which ones there are now.
+    if (this._prevStates && ids.some(id => this._prevStates[id] && !states[id])) this._load({ quiet:true });
     this._snapshot();
     this._renderRail(true);
     // Pages with fields are not redrawn while the user is typing in them.
     const scr = this.S.view.screen;
     const active = this.shadowRoot.activeElement;
-    if ((scr === "source" || scr === "meter") && !(active && active.matches("input,select"))) this._renderDetail(true);
+    if ((scr === "source" || scr === "meter") && !(active && active.matches("input,select"))) this._renderDetail(true, true);
   }
 
   // ----- rendering -----
@@ -664,7 +694,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
         <div class="rfoot"><button class="btn primary" data-act="add">${icon("plus")}Add device</button></div>`;
       if (focused) rail.querySelector("#q").focus();
     }
-    rail.querySelector("#railList").innerHTML = this._railList();
+    const list = rail.querySelector("#railList");
+    if (listOnly) patchHtml(list, this._railList()); else list.innerHTML = this._railList();
   }
 
   _railList() {
@@ -709,7 +740,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
           return `<li><button class="dev mtr" data-act="meter" data-id="${esc(m.id)}" aria-current="${meterOpen === m.id}">
             <span class="md"></span>
             <span class="dtxt"><span class="dname">${esc(m.name)}</span>
-            <span class="dsub">${st ? esc(this._num(st.state, st.attributes.unit_of_measurement)) : "Starting…"} · ${PERIOD_LABEL[m.period]}</span></span>
+            <span class="dsub">${st ? esc(this._num(st.state, st.attributes.unit_of_measurement)) : this._noState(m)} · ${PERIOD_LABEL[m.period]}</span></span>
           </button></li>`;
         }).join("")}</ul>` : ""}</li>`;
       }).join("")}
@@ -717,7 +748,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     }).join("");
   }
 
-  _renderDetail(live = false) {
+  // live: the same page again, where it was scrolled. inPlace: only its readings changed.
+  _renderDetail(live = false, inPlace = false) {
     const el = this.shadowRoot.getElementById("detail");
     const scrollTop = el.querySelector(".scroll")?.scrollTop || 0;
     const v = this.S.view;
@@ -730,7 +762,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
     else if (v.screen === "form" && this.S.form) html = this._formPage();
     else if (v.screen === "settings") html = this._settingsPage();
     else html = this._homePage();
-    el.innerHTML = html;
+    if (inPlace) patchHtml(el, html); else el.innerHTML = html;
     const scroll = el.querySelector(".scroll");
     if (live && scroll) scroll.scrollTop = scrollTop;
     if (v.screen === "meter") this._setupChart();
@@ -805,7 +837,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
         <span class="rsub"><span class="mono">${esc(m.entity_id || "")}</span> · ${esc(this._periodText(m))}</span>
         ${c ? `<span class="pbar thin" role="progressbar" aria-label="How far the cycle is" aria-valuenow="${Math.round(c.frac * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(c.frac * 100).toFixed(1)}%"></i></span>` : ""}
       </div>
-      <div class="rval">${st ? esc(this._num(st.state, st.attributes.unit_of_measurement)) : "Starting…"}<small>this cycle</small></div>
+      <div class="rval">${st ? esc(this._num(st.state, st.attributes.unit_of_measurement)) : this._noState(m)}<small>this cycle</small></div>
       ${icon("chev", "chev")}
     </button></li>`;
   }
@@ -934,8 +966,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   _openForm(sourceId, meterId = null) {
     const m = meterId ? this._meter(meterId)?.meter : null;
-    const today = new Date();
-    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    // Today where Home Assistant is.
+    const iso = new Date(this._day(Date.now()) * DAY).toISOString().slice(0, 10);
     this._go({ screen:"form", id:meterId || sourceId });
     this.S.form = {
       sourceId, meterId,
@@ -1229,7 +1261,8 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const actions = `<button class="btn" data-act="edit-meter" data-id="${esc(m.id)}">${icon("pencil")}Edit</button>`;
     const sub = `${entityId(m.entity_id)}${m.entity_id ? " · " : ""}${esc(s.name)}`;
     if (!st || !c) {
-      return this._page(m.name, sub, actions, `<div class="info">${icon("info")}<div>The meter is starting. Its total shows here in a moment.</div></div>`);
+      return this._page(m.name, sub, actions, `<div class="info">${icon("info")}<div>${m.disabled ? "This meter is disabled in Home Assistant, so it does not count. Enable its entity there to use it again."
+        : "The meter is starting. Its total shows here in a moment."}</div></div>`);
     }
     const value = Number(st.state);
     const total = c.end - c.start;
@@ -1239,16 +1272,18 @@ class MagnoliaEnergyPanel extends HTMLElement {
       const h = Math.floor((c.now - c.start) / HOUR), all = Math.round(total / HOUR);
       progress = `<span><b>${h} h</b> of ${all} h · ${Math.round(c.frac * 100)}% of the day</span>`;
     } else {
-      const all = Math.round(total / DAY), day = Math.min(Math.floor((c.now - c.start) / DAY) + 1, all);
+      const first = this._day(c.start), all = this._day(c.end) - first, day = Math.min(this._day(c.now) - first + 1, all);
       progress = `<span>Day <b>${day}</b> of ${all} · ${Math.round(c.frac * 100)}% of the cycle</span>`;
     }
     const left = c.end - c.now;
     const inTxt = left < DAY ? `in ${plural(Math.max(1, Math.round(left / HOUR)), "hour")}` : `in ${plural(Math.ceil(left / DAY), "day")}`;
     const resets = `<span>Resets <b>${esc(this._date(new Date(c.end), { weekday:"short", day:"numeric", month:"short" }))}</b> at ${esc(this._time(new Date(c.end)))} · ${inTxt}</span>`;
-    const since = daily ? `Since ${this._time(new Date(c.start))}` : `Since ${this._date(new Date(c.start), { weekday:"long", day:"numeric", month:"long" })}`;
-    const elapsed = (c.now - c.start) / (daily ? HOUR : DAY);
+    // A meter that started at zero partway through the cycle has counted for less time.
+    const from = Math.min(Math.max(Date.parse(st.attributes.counted_from) || c.start, c.start), c.now);
+    const since = daily ? `Since ${this._time(new Date(from))}` : `Since ${this._date(new Date(from), { weekday:"long", day:"numeric", month:"long" })}`;
+    const counted = c.now - from, elapsed = counted / (daily ? HOUR : DAY);
     const avg = Number.isFinite(value) && elapsed >= 1 ? value / elapsed : null;
-    const pace = Number.isFinite(value) && c.frac >= 0.05 ? value / c.frac : null;
+    const pace = Number.isFinite(value) && counted / total >= 0.05 ? value + value / counted * (c.end - c.now) : null;
     const last = st.attributes.last_cycle;
     const tile = (label, v) => `<div class="tile"><div class="cap">${label}</div><div class="v">${v == null ? "—" : `${esc(this._num(v))}<small>${esc(unit)}</small>`}</div></div>`;
     const body = `
@@ -1276,9 +1311,12 @@ class MagnoliaEnergyPanel extends HTMLElement {
   }
 
   _chartPeriod(c) {
-    const days = (c.end - c.start) / DAY;
-    return days <= 1.1 ? "hour" : days <= 62 ? "day" : "week";
+    const days = this._day(c.end) - this._day(c.start);
+    return days <= 1 ? "hour" : days <= 62 ? "day" : "week";
   }
+  // The statistics to ask for. Home Assistant's weeks start on Monday, the cycle's on its
+  // first day: a graph per week adds up days.
+  _statPeriod(c) { return this._chartPeriod(c) === "hour" ? "hour" : "day"; }
   _chartTitle(c) {
     const p = this._chartPeriod(c);
     return p === "hour" ? "Energy per hour, today" : p === "day" ? "Energy per day, this cycle" : "Energy per week, this cycle";
@@ -1311,7 +1349,7 @@ class MagnoliaEnergyPanel extends HTMLElement {
       const res = await this._hass.callWS({
         type:"recorder/statistics_during_period",
         start_time:new Date(from).toISOString(), end_time:new Date(c.end).toISOString(),
-        statistic_ids:[stat], period:this._chartPeriod(c), types:["change"],
+        statistic_ids:[stat], period:this._statPeriod(c), types:["change"],
       });
       rows = [...old.filter(r => rowStart(r) < from), ...((res && res[stat]) || [])];
     } catch (e) { error = errMsg(e); }
@@ -1321,19 +1359,23 @@ class MagnoliaEnergyPanel extends HTMLElement {
 
   // The cycle's hours, days or weeks, with the energy recorded in each.
   _slots(c, period, rows) {
-    const step = period === "hour" ? HOUR : period === "day" ? DAY : 7 * DAY;
-    const n = Math.max(1, Math.round((c.end - c.start) / step));
-    const slots = Array.from({ length:n }, (_, i) => ({ i, start:c.start + i * step, value:null }));
+    const hourly = period === "hour", days = period === "week" ? 7 : 1;
+    const step = hourly ? HOUR : days * DAY, first = this._day(c.start), end = this._day(c.end);
+    const n = Math.max(1, hourly ? Math.round((c.end - c.start) / HOUR) : Math.ceil((end - first) / days));
+    // A day or week is named by its first day's noon: midnight moves an hour when the clocks change.
+    const slots = Array.from({ length:n }, (_, i) => ({ i, start:c.start + i * step + (hourly ? 0 : DAY / 2), value:null }));
+    const slotOf = t => hourly ? Math.min(Math.max(Math.round((t - c.start) / HOUR), 0), n - 1) : Math.floor((this._day(t) - first) / days);
+    const current = slotOf(c.now);
     for (const r of rows) {
-      const start = rowStart(r);
-      // Rounding absorbs the hour a day gains or loses when the clocks change.
-      const i = Math.min(Math.max(Math.round((start - c.start) / step), 0), n - 1);
+      const start = rowStart(r), i = slotOf(start);
+      // Not a day of this cycle.
+      if (!hourly && (i < 0 || this._day(start) >= end)) continue;
       if (r.change != null) slots[i].value = (slots[i].value || 0) + Number(r.change);
     }
     // Saturdays and Sundays where Home Assistant is.
     const weekday = new Intl.DateTimeFormat("en-US", { timeZone:this._tz, weekday:"short" });
     for (const sl of slots) {
-      sl.future = sl.start > c.now;
+      sl.future = hourly ? sl.start > c.now : sl.i > current;
       sl.label = this._slotLabel(sl.start, period, step);
       sl.weekend = period === "day" && /^S(at|un)/.test(weekday.format(new Date(sl.start)));
     }
@@ -1349,6 +1391,13 @@ class MagnoliaEnergyPanel extends HTMLElement {
     return `Week of ${this._date(new Date(t), { day:"numeric", month:"short" })}`;
   }
 
+  // Fills the chart's box; false when it already shows this, with its hover handlers and tip.
+  _chartHtml(box, html) {
+    if (box._html === html) return false;
+    box._html = html; box.innerHTML = html; box.classList.remove("many");
+    return true;
+  }
+
   _drawChart() {
     const box = this.shadowRoot.getElementById("chart");
     if (!box || this.S.view.screen !== "meter") return;
@@ -1356,26 +1405,27 @@ class MagnoliaEnergyPanel extends HTMLElement {
     const c = found && this._cycle(found.meter);
     if (!c) return;
     const { meter:m, source:s } = found;
+    // Another cycle began: its graph takes the place of the last one's.
+    if (box._start !== c.start) { box._start = c.start; this._chartHtml(box, `<p class="none">Loading the graph…</p>`); }
     const cached = this.S.stats[this._chartKey(s, m, c)];
     if (!cached?.rows) return;
-    if (cached.error) { box.innerHTML = `<p class="none">The graph could not load: ${esc(cached.error)}</p>`; return; }
+    if (cached.error) { this._chartHtml(box, `<p class="none">The graph could not load: ${esc(cached.error)}</p>`); return; }
     const period = this._chartPeriod(c);
     const unit = this._state(s.entity_id)?.attributes?.unit_of_measurement || this._state(m.entity_id)?.attributes?.unit_of_measurement || "";
     const slots = this._slots(c, period, cached.rows);
     if (!slots.some(sl => sl.value != null)) {
-      box.innerHTML = `<p class="none">Nothing recorded in this cycle yet. Home Assistant records the energy sensor's statistics every hour, so the first bar shows within the hour.</p>`;
+      this._chartHtml(box, `<p class="none">Nothing recorded in this cycle yet. Home Assistant records the energy sensor's statistics every hour, so the first bar shows within the hour.</p>`);
       return;
     }
-    box.classList.remove("many");
     if (this.S.chart === "table") {
-      box.innerHTML = `<table class="ctable"><thead><tr><th scope="col">${period === "hour" ? "Hour" : period === "day" ? "Day" : "Week"}</th><th scope="col">Energy</th></tr></thead><tbody>
-        ${slots.filter(sl => !sl.future).map(sl => `<tr><td>${esc(sl.label)}</td><td>${sl.value == null ? "—" : esc(this._num(sl.value, unit))}</td></tr>`).join("")}</tbody></table>`;
+      this._chartHtml(box, `<table class="ctable"><thead><tr><th scope="col">${period === "hour" ? "Hour" : period === "day" ? "Day" : "Week"}</th><th scope="col">Energy</th></tr></thead><tbody>
+        ${slots.filter(sl => !sl.future).map(sl => `<tr><td>${esc(sl.label)}</td><td>${sl.value == null ? "—" : esc(this._num(sl.value, unit))}</td></tr>`).join("")}</tbody></table>`);
       return;
     }
     const curve = this.S.chart === "curve";
     const weekend = !curve && this._settings.weekend_bars !== false && slots.some(sl => sl.weekend);
-    box.innerHTML = this._svg(slots, period, c, box.clientWidth || 640, unit, curve, weekend)
-      + (weekend ? `<div class="clegend" aria-hidden="true"><span><i></i>Weekdays</span><span><i class="we"></i>Weekend</span></div>` : "");
+    if (!this._chartHtml(box, this._svg(slots, period, c, box.clientWidth || 640, unit, curve, weekend)
+      + (weekend ? `<div class="clegend" aria-hidden="true"><span><i></i>Weekdays</span><span><i class="we"></i>Weekend</span></div>` : ""))) return;
     // With many points the dots would crowd the curve: only the hovered one shows.
     box.classList.toggle("many", curve && (box.clientWidth || 640) / slots.length < 14);
     const tip = document.createElement("div");
