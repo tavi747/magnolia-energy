@@ -48,25 +48,43 @@ const STATE = {
 // The panel on a blank page with a fake Home Assistant behind it.
 // dark: Home Assistant's dark theme. values: meter entity ID -> its state (default 12.34);
 // lastCycles: meter entity ID -> its last cycle (default 40.5).
-// change: (row index, step in ms) -> the energy in that row of the recorded statistics.
-export async function open({ settings, narrow = false, width = 1100, height = 900, scale, dark = false, values = {}, lastCycles = {}, change } = {}) {
+// change: (row index, step in ms, entity ID, start, end) -> the energy in that row of the recorded
+// statistics; with it, the day still going on has a row too, up to now.
+// now: the time it is for the panel and the fake Home Assistant (default: the real time). Custom
+// cycles are then counted from their start date; otherwise they started two days ago.
+// sensors: energy sensors to add, as { entity_id, name, value, area_id }.
+export async function open({ settings, narrow = false, width = 1100, height = 900, scale, dark = false, values = {}, lastCycles = {}, change, now, sensors = [] } = {}) {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport:{ width, height }, deviceScaleFactor: scale ?? (SHOTS ? 2 : 1), timezoneId:"America/Toronto",
     colorScheme: dark ? "dark" : "light" });
+  if (now) await page.clock.setFixedTime(now);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   const theme = dark ? Object.entries(DARK_THEME).map(([k, v]) => `${k}:${v}`).join(";") : "";
   await page.setContent(`<!DOCTYPE html><html style="${theme}"><body style='margin:0'></body></html>`);
   await page.addScriptTag({ content:PANEL });
-  await page.evaluate(({ settings, states, state, narrow, height, dark, values, lastCycles, change }) => {
+  await page.evaluate(({ settings, states, state, narrow, height, dark, values, lastCycles, change, sensors, fixed }) => {
     const changeAt = change ? new Function(`return (${change})`)() : i => 1 + (i % 4) * 0.5;
     // A fake backend that behaves like the integration's API.
     const db = JSON.parse(JSON.stringify(state));
     if (settings) Object.assign(db.settings, settings);
+    for (const { entity_id, name, value, area_id = null } of sensors) {
+      db.energy_entities.push({ entity_id, name, unit:"kWh", device_id:null, area_id });
+      states[entity_id] = { entity_id, state:String(value), attributes:{ friendly_name:name, unit_of_measurement:"kWh", device_class:"energy" } };
+    }
     window.__calls = [];
     let n = 0;
     const fail = (status, message, field) => Promise.reject({ status_code:status, body:{ message, field } });
     const now = Date.now();
+    // The custom cycle that holds today, counted from its start date.
+    const customCycle = (from, months, days) => {
+      const [y, mo, d] = from.split("-").map(Number);
+      const at = k => months ? new Date(y, mo - 1 + k * months, d) : new Date(y, mo - 1, d + k * days);
+      let k = 0;
+      while (at(k + 1) <= new Date()) k++;
+      while (at(k) > new Date()) k--;
+      return [at(k), at(k + 1)];
+    };
     const meterState = (m, src) => {
       const st = window.__hass.states[src.entity_id];
       const start = new Date(); start.setHours(0, 0, 0, 0);
@@ -76,7 +94,10 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
         s = new Date(start); if (s.getDate() < m.reset_day) s.setMonth(s.getMonth() - 1); s.setDate(m.reset_day);
         e = new Date(s); e.setMonth(e.getMonth() + 1);
       }
-      if (m.period === "custom") { s = new Date(start); s.setDate(s.getDate() - 2); e = new Date(s); if (m.every_months) e.setMonth(e.getMonth() + m.every_months); else e.setDate(e.getDate() + m.every_days); }
+      if (m.period === "custom") {
+        if (fixed) [s, e] = customCycle(m.start_date, m.every_months, m.every_days);
+        else { s = new Date(start); s.setDate(s.getDate() - 2); e = new Date(s); if (m.every_months) e.setMonth(e.getMonth() + m.every_months); else e.setDate(e.getDate() + m.every_days); }
+      }
       return { entity_id:m.entity_id, state:values[m.entity_id] ?? "12.34", attributes:{ unit_of_measurement:st.attributes.unit_of_measurement, friendly_name:`${src.name} ${m.name}`,
         cycle_start:s.toISOString(), next_reset:e.toISOString(), last_cycle:lastCycles[m.entity_id] ?? 40.5, period:m.period } };
     };
@@ -118,7 +139,13 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
           const e = new Date(s); e.setMonth(e.getMonth() + 1);
           return { start:s.toISOString(), end:e.toISOString() };
         }
-        return { start:"2026-12-01T00:00:00-05:00", end:"2027-01-01T00:00:00-05:00" };
+        if (q.get("period") === "custom") {
+          const [s, e] = customCycle(q.get("start_date"), Number(q.get("every_months")), Number(q.get("every_days")));
+          return { start:s.toISOString(), end:e.toISOString() };
+        }
+        const s = new Date(); s.setHours(0, 0, 0, 0);
+        const e = new Date(s); e.setDate(e.getDate() + 1);
+        return { start:s.toISOString(), end:e.toISOString() };
       }
       if (method === "GET" && route === "default_object_id") {
         const q = new URLSearchParams(query), src = db.sources.find(s => s.id === q.get("source_id"));
@@ -179,8 +206,11 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
       window.__calls.push({ ws:msg });
       const start = Date.parse(msg.start_time), step = msg.period === "hour" ? 3600000 : 86400000;
       const rows = [];
-      for (let t = start, i = 0; t + step <= Date.now(); t += step, i++) rows.push({ start:t, end:t + step, change:changeAt(i, step) });
-      return { [msg.statistic_ids[0]]: rows };
+      const id = msg.statistic_ids[0], over = Date.now();
+      for (let t = start, i = 0; change && step > 3600000 ? t < over : t + step <= over; t += step, i++) {
+        rows.push({ start:t, end:t + step, change:changeAt(i, step, id, t, Math.min(t + step, over)) });
+      }
+      return { [id]: rows };
     };
     window.__hass = { states, themes:{ darkMode:dark }, language:"en", config:{ time_zone:"America/Toronto" }, callApi:api, callWS:ws };
     const el = document.createElement("magnolia-energy-panel");
@@ -188,7 +218,7 @@ export async function open({ settings, narrow = false, width = 1100, height = 90
     document.body.appendChild(el);
     el.narrow = narrow;
     el.hass = window.__hass;
-  }, { settings, states:STATES, state:STATE, narrow, height, dark, values, lastCycles, change:change?.toString() });
+  }, { settings, states:STATES, state:STATE, narrow, height, dark, values, lastCycles, change:change?.toString(), sensors, fixed:!!now });
   await page.waitForTimeout(100);
   return { browser, page, errors };
 }
